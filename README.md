@@ -10,17 +10,21 @@ supports nested layouts and build-time SSG (Static Site
 Generation).
 
 > [!NOTE]
-> This package targets the stable Solid 2 stack (`solid-js@^2`,
-> `@solidjs/router@^2`).
+> v1 targets the stable Solid 2 stack and is ESM only. It requires
+> `solid-js@^2`, `@solidjs/web@^2`, `@solidjs/router@^2`, `vite@^8`, and
+> `@solidjs/vite-plugin@^3`.
 >
-> This package is ESM only.
+> Upgrading from v0.7? Read the [Migration Guide](docs/MIGRATION.md) first —
+> `createRoute`, `FileRouter`, `generatePath`, and several plugin options were
+> replaced or removed.
 
 ## Features
 
-- File routes from `src/pages/**/*.{jsx,tsx,md,mdx}`
+- File routes from `src/pages/**/*.{jsx,tsx,md,mdx}`, or several route trees via `pagesDir`
 - Generated path, parameter, and metadata types (`src/routes.d.ts`)
 - `_app.tsx`, pathless `_layout.tsx`, and `404.tsx` conventions
-- Route `preload`, `matchFilters`, metadata, and lazy components
+- Route `preload`, `matchFilters`, metadata, and lazy components (with `eager` opt-out
+  to avoid an initial dynamic-import waterfall)
 - Inherited loading and error components (`Loading`/`Errored`)
 - `defineRoute`/`definePage` helpers for fully typed route modules
 - Single filename convention; custom scanning via the `router` escape hatch
@@ -64,6 +68,8 @@ Load the generated virtual-module types:
 // tsconfig.json
 {
   "compilerOptions": {
+    "jsx": "preserve",
+    "jsxImportSource": "@solidjs/web",
     "types": ["solid-file-router/client"],
   },
 }
@@ -108,12 +114,24 @@ generates a pass-through root component.
 | [Migration Guide](docs/MIGRATION.md) | Upgrade breaking changes and migration from v0.7                        |
 | [Agent Guide](docs/agents.md)        | Repository map, invariants, and verification workflows                  |
 
-Enable the latest opt-in features with `fileRouter({ ssg: true })` or
-`fileRouter({ mdx: true })`. SSG requires `solid({ start: true, ssr: true })`; MDX
-requires the optional `satteri` peer dependency. Pass an MDX options object to
-map source paths or wrap generated content with `extendLoad`; its
-`mdxContent` expression can use the active `useMDXComponents()` map. Follow the
-dedicated guides for complete, copyable setup.
+Opt in to SSG with `fileRouter({ ssg: true })` and to Markdown/MDX with
+`fileRouter({ mdx: true })`. SSG requires `solid({ start: true, ssr: true })`
+and a `src/App.tsx`; MDX requires the optional `satteri` peer dependency and
+`.mdx` in the `@solidjs/vite-plugin` `extensions`. Pass an MDX options object to
+wrap generated content with `extendLoad`; its `mdxContent` expression can use the
+active `useMDXComponents()` map. Follow the dedicated guides for complete,
+copyable setup.
+
+To combine route trees, pass an array to `pagesDir`, with optional per-entry
+`extensions` and `ignore`:
+
+```ts
+fileRouter({
+  pagesDir: ['src/pages', { dir: 'content', extensions: ['md', 'mdx'] }],
+  ignore: ['**/*.test.tsx'],
+  eager: ['/(app)', '/'],
+})
+```
 
 Markdown/MDX frontmatter is optional, but using it requires the optional
 `yaml` peer dependency. See the [MDX guide](docs/mdx.md) for details.
