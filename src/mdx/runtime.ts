@@ -68,7 +68,9 @@ const intrinsicComponents = Object.fromEntries(
   ]),
 ) as MDXComponents
 
+const MDX_CONTEXT_ID = Symbol.for('solid-file-router.mdxContext')
 const MDXContext = createContext<MDXComponents>(intrinsicComponents)
+Object.assign(MDXContext, { id: MDX_CONTEXT_ID })
 
 /** Provides runtime component overrides to descendants rendered from MDX. */
 export function MDXProvider(props: ParentProps<{ components?: MDXComponents }>): JSX.Element {

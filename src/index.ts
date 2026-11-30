@@ -41,7 +41,9 @@ export interface FileRouter extends ReturnType<typeof createRouter> {
   routeMetadata: Record<string, RouteMetadata>
 }
 
-const RouteDataContext = createContext<RouteMetaCollection | undefined>(undefined)
+const ROUTE_DATA_CONTEXT_ID = Symbol.for('solid-file-router.routeDataContext')
+const RouteDataContext = createContext<RouteMetaCollection | null>(null)
+Object.assign(RouteDataContext, { id: ROUTE_DATA_CONTEXT_ID })
 
 let activeRouteData: RouteMetaCollection | undefined
 let defaultRouteData: RouteMetaCollection | undefined

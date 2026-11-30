@@ -1,11 +1,11 @@
 import { resolve } from 'node:path'
 
-import { renderToString } from '@solidjs/web'
+import { createComponent, renderToString } from '@solidjs/web'
 // @ts-expect-error jsdom does not ship TypeScript declarations
 import { JSDOM } from 'jsdom'
 import { build } from 'vite'
 import type { InlineConfig, Plugin } from 'vite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { createMdxPlugin } from '../src/mdx/plugin'
 import { jsx, jsxDEV, jsxs } from '../src/mdx/runtime'
@@ -248,5 +248,31 @@ window.__testResult = {
     expect(testResult.providerInner).toBe('inner:from-provider')
     expect(testResult.dynamicInner).toBe('inner:from-dynamic')
     expect(testResult.article).toBe('plain article')
+  })
+
+  it('shares MDXContext across re-evaluated runtime module instances', async () => {
+    vi.resetModules()
+    const { MDXProvider } = await import('../src/mdx/runtime')
+    vi.resetModules()
+    const { useMDXComponents } = await import('../src/mdx/runtime')
+
+    const Custom = (): string => 'custom'
+    let resolved: unknown
+    const Consumer = (): string => {
+      resolved = useMDXComponents()
+      return 'ok'
+    }
+
+    const html = renderToString(() =>
+      createComponent(MDXProvider, {
+        components: { Custom },
+        get children() {
+          return createComponent(Consumer, {})
+        },
+      }),
+    )
+
+    expect(html).toContain('ok')
+    expect((resolved as Record<string, unknown>).Custom).toBe(Custom)
   })
 })
