@@ -66,6 +66,25 @@ describe('compileMdx', () => {
     expect(plain.code.startsWith("import './side-effect.css'")).toBe(true)
   })
 
+  it('extracts headings from h1 to h6 by default when headings is true', async () => {
+    let seenHeadings: unknown
+    await compileMdx(headingsSource, '/tmp/headings.mdx', {
+      headings: true,
+      extendLoad(doc) {
+        seenHeadings = doc.headings
+        return undefined
+      },
+    })
+
+    expect(seenHeadings).toEqual([
+      { depth: 1, text: 'Page Title', slug: 'page-title' },
+      { depth: 2, text: 'Usage', slug: 'usage' },
+      { depth: 3, text: 'With icon', slug: 'with-icon' },
+      { depth: 2, text: 'Usage', slug: 'usage-2' },
+      { depth: 6, text: 'Deep Heading', slug: 'deep-heading' },
+    ])
+  })
+
   it('extracts headings and injects matching id attributes when headings is enabled', async () => {
     let seenHeadings: unknown
     const { code } = await compileMdx(headingsSource, '/tmp/headings.mdx', {

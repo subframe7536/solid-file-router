@@ -29,7 +29,7 @@ export interface MdxHeading {
 export interface MdxHeadingsOptions {
   /**
    * Minimum heading depth to include in `document.headings`.
-   * @default 2
+   * @default 1
    */
   minDepth?: number
   /**
@@ -157,7 +157,7 @@ function resolveHeadingsConfig(option: MdxOptions['headings']): ResolvedHeadings
   }
   const config = option === true ? {} : option
   return {
-    minDepth: config.minDepth ?? 2,
+    minDepth: config.minDepth ?? 1,
     maxDepth: config.maxDepth ?? 6,
     slugify: config.slugify ?? defaultSlugify,
     injectIds: config.injectIds ?? true,
@@ -286,7 +286,7 @@ async function compileMdxDocument<TData>(
   const result = await mdxToJs(source, {
     // Solid 2 SSR calls component expressions directly, so `<_components.h1>`
     // cannot compile there — emit runtime calls through our own jsx-runtime
-    // (`Dynamic`-backed) instead of JSX syntax.
+    // (`dynamic()`-backed) instead of JSX syntax.
     jsx: false,
     jsxImportSource: 'solid-file-router/mdx',
     providerImportSource: 'solid-file-router/mdx',

@@ -1,6 +1,6 @@
 import type { JSX } from '@solidjs/web'
-import { Dynamic } from '@solidjs/web'
-import { createComponent, createContext, merge, useContext } from 'solid-js'
+import { dynamic } from '@solidjs/web'
+import { createComponent, createContext, useContext } from 'solid-js'
 import type { Component, ParentProps } from 'solid-js'
 
 /** A component that can override an MDX element or component. */
@@ -57,15 +57,19 @@ const intrinsicNames = [
   'video',
 ] as const
 
+const tagComponents = new Map<string, Component<Record<string, unknown>>>()
+
+function getTagComponent(tag: string): Component<Record<string, unknown>> {
+  let comp = tagComponents.get(tag)
+  if (!comp) {
+    comp = dynamic(() => tag as keyof JSX.IntrinsicElements) as Component<Record<string, unknown>>
+    tagComponents.set(tag, comp)
+  }
+  return comp
+}
+
 const intrinsicComponents = Object.fromEntries(
-  intrinsicNames.map((name) => [
-    name,
-    (rawProps: Record<string, unknown>) =>
-      createComponent(
-        Dynamic as Component<Record<string, unknown>>,
-        merge(rawProps, { component: name }),
-      ),
-  ]),
+  intrinsicNames.map((name) => [name, getTagComponent(name)]),
 ) as MDXComponents
 
 const MDX_CONTEXT_ID = Symbol.for('solid-file-router.mdxContext')
@@ -98,13 +102,19 @@ export function useMDXComponents(localComponents: MDXComponents = {}): MDXCompon
  * Automatic JSX runtime used by compiled MDX output. Invokes function components
  * directly with `createComponent` so `component` props and reactive getters are
  * preserved; routes non-function elements (such as intrinsic tag strings) through
- * `Dynamic` so they work on both server and client in Solid 2.
+ * `dynamic()` so they work on both server and client in Solid 2.
  */
 export function jsx(type: unknown, props: Record<string, unknown>): JSX.Element {
   if (typeof type === 'function') {
     return createComponent(type as Component<Record<string, unknown>>, props)
   }
-  return createComponent(Dynamic, { ...props, component: type as keyof JSX.IntrinsicElements })
+  if (typeof type === 'string') {
+    return createComponent(getTagComponent(type), props)
+  }
+  return createComponent(
+    dynamic(() => type as keyof JSX.IntrinsicElements) as Component<Record<string, unknown>>,
+    props,
+  )
 }
 export const jsxs = jsx
 export const jsxDEV = jsx
