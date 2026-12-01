@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { posix, relative } from 'node:path'
+import { isAbsolute, posix, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { normalizePath } from 'vite'
@@ -28,13 +29,63 @@ const REG_MDX_ROUTE_VIRTUAL_ID = new RegExp(
   `^${VID_MDX_ROUTE.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`,
 )
 const REG_MDX_ROUTE_RESOLVED_ID = /\/node_modules\/\.sfr-mdx-route\/[^/]+\.tsx(?:\?.*)?$/
+const MDX_COMPONENTS_CANDIDATES = [
+  'src/mdx-components.tsx',
+  'src/mdx-components.ts',
+  'src/mdx-components.jsx',
+  'src/mdx-components.js',
+  'mdx-components.tsx',
+  'mdx-components.ts',
+  'mdx-components.jsx',
+  'mdx-components.js',
+] as const
 
 function stripQuery(id: string): string {
   return id.split('?')[0] ?? id
 }
 
-/** Prefix of virtual `$$route` modules emitted for `.md`/`.mdx` routes. */
-export const MDX_ROUTE_MODULE_PREFIX = VID_MDX_ROUTE
+function isMdxComponentsCandidate(filePath: string, root: string): boolean {
+  if (!root) {
+    return false
+  }
+  const rel = normalizePath(relative(root, filePath))
+  return (MDX_COMPONENTS_CANDIDATES as ReadonlyArray<string>).includes(rel)
+}
+
+function resolveStaticComponentsSource(
+  options: MdxOptions<unknown>,
+  root: string,
+): string | undefined {
+  if (options.providerImportSource) {
+    return options.providerImportSource
+  }
+  if (options.components) {
+    const spec = options.components
+    if (isAbsolute(spec)) {
+      return normalizePath(spec)
+    }
+    if (root && (spec.startsWith('./') || spec.startsWith('../'))) {
+      return normalizePath(resolve(root, spec))
+    }
+    if (root) {
+      const candidate = resolve(root, spec)
+      if (existsSync(candidate)) {
+        return normalizePath(candidate)
+      }
+    }
+    return spec
+  }
+  if (!root) {
+    return undefined
+  }
+  for (const rel of MDX_COMPONENTS_CANDIDATES) {
+    const candidate = resolve(root, rel)
+    if (existsSync(candidate)) {
+      return normalizePath(candidate)
+    }
+  }
+  return undefined
+}
 
 export type MdxContextResolver = (sourcePath: string) => {
   path?: string
@@ -73,6 +124,18 @@ export function createMdxIntegration<TData = unknown>(
     }
   }
 
+  function resolveCompileOptions(): MdxOptions<TData> {
+    const mdxOptions = options as MdxOptions<TData>
+    const providerImportSource = resolveStaticComponentsSource(
+      mdxOptions as MdxOptions<unknown>,
+      root,
+    )
+    if (!providerImportSource || providerImportSource === mdxOptions.providerImportSource) {
+      return mdxOptions
+    }
+    return { ...mdxOptions, providerImportSource }
+  }
+
   function compileCached(source: string, rawSourcePath: string): Promise<CompiledMdxRouteData> {
     const sourcePath = normalizePath(rawSourcePath)
     const cached = cache.get(sourcePath)
@@ -82,7 +145,7 @@ export function createMdxIntegration<TData = unknown>(
     const promise = compileMdxRouteDocument(
       source,
       sourcePath,
-      options as MdxOptions<TData>,
+      resolveCompileOptions(),
       resolveMdxContext(sourcePath),
     )
       .then((compiled) => {
@@ -163,6 +226,29 @@ export function createMdxIntegration<TData = unknown>(
     apply: () => !!options,
     configResolved(config) {
       root = config.root
+    },
+    configureServer(server) {
+      const invalidateMdxModules = (file: string): void => {
+        if (!options || options.providerImportSource || options.components) {
+          return
+        }
+        if (!isMdxComponentsCandidate(file, root)) {
+          return
+        }
+        cache.clear()
+        for (const env of Object.values(server.environments)) {
+          for (const mod of env.moduleGraph.idToModuleMap.values()) {
+            if (mod.id && REG_MARKDOWN_MODULE_ID.test(mod.id)) {
+              env.moduleGraph.invalidateModule(mod)
+              if (env.name === 'client') {
+                void env.reloadModule(mod)
+              }
+            }
+          }
+        }
+      }
+      server.watcher.on('add', invalidateMdxModules)
+      server.watcher.on('unlink', invalidateMdxModules)
     },
     async handleHotUpdate({ file, server }) {
       const sourcePath = normalizePath(file)

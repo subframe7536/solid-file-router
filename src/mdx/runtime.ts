@@ -1,11 +1,11 @@
 import type { JSX } from '@solidjs/web'
 import { dynamic } from '@solidjs/web'
-import { createComponent, createContext, useContext } from 'solid-js'
+import { createComponent } from 'solid-js'
 import type { Component, ParentProps } from 'solid-js'
 
 /** A component that can override an MDX element or component. */
 export type MDXComponent<Props = Record<string, unknown>> = (props: Props) => JSX.Element
-/** Component overrides supplied to `MDXProvider` or `useMDXComponents`. */
+/** Component overrides supplied by an `mdx-components` module or `props.components`. */
 export type MDXComponents = {
   [Name in keyof JSX.IntrinsicElements]?: MDXComponent<JSX.IntrinsicElements[Name]>
 } & {
@@ -24,37 +24,10 @@ function getTagComponent(tag: string): Component<Record<string, unknown>> {
   return comp
 }
 
-const EMPTY_COMPONENTS: MDXComponents = {}
-const MDX_CONTEXT_ID = Symbol.for('solid-file-router.mdxContext')
-const MDXContext = createContext<MDXComponents>(EMPTY_COMPONENTS)
-Object.assign(MDXContext, { id: MDX_CONTEXT_ID })
-
-/** Provides runtime component overrides to descendants rendered from MDX. */
-export function MDXProvider(props: ParentProps<{ components?: MDXComponents }>): JSX.Element {
-  const parentComponents = useContext(MDXContext)
-
-  return createComponent(MDXContext, {
-    get value() {
-      return { ...parentComponents, ...props.components }
-    },
-    get children() {
-      return props.children
-    },
-  })
-}
-
-/**
- * Resolves runtime and locally supplied MDX component overrides.
- * @default `{}` for `localComponents`.
- */
-export function useMDXComponents(localComponents: MDXComponents = {}): MDXComponents {
-  return { ...useContext(MDXContext), ...localComponents }
-}
-
 /**
  * Converts any string tag entries in an MDX `_components` map into cached
  * `dynamic()` components so JSX member expressions (`<_components.a>`) work
- * in Solid 2 even when an overridden tag has no provider/prop implementation.
+ * in Solid 2 even when an overridden tag has no static/prop implementation.
  */
 export function resolveMdxComponents(components: Record<string, unknown>): Record<string, unknown> {
   for (const [key, value] of Object.entries(components)) {

@@ -1,6 +1,5 @@
 import type { JSX } from '@solidjs/web'
 import { definePage } from 'solid-file-router'
-import { MDXProvider } from 'solid-file-router/mdx'
 
 export const route = {
   loadingComponent: () => <div>Loading...</div>,
@@ -8,11 +7,7 @@ export const route = {
 }
 
 export default definePage((props) => {
-  return (
-    <MDXProvider>
-      <div>{props.children}</div>
-    </MDXProvider>
-  )
+  return <div>{props.children}</div>
 })
 
 function Catch(props: { error: unknown; reset: () => void }): JSX.Element {

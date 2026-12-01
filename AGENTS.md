@@ -20,7 +20,7 @@ The package provides:
 
 ```bash
 pnpm build          # Build library with tsdown
-pnpm test           # Run vitest once (CI mode) in
+pnpm test           # Run vitest once (CI mode)
 pnpm test:dev       # Run vitest watch mode
 pnpm lint           # Lint with oxlint
 pnpm format         # Format with oxfmt

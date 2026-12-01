@@ -174,6 +174,9 @@ removed — `<head>` content is owned by `useHead`.
 - `mdxRouteProvider` was removed — `.md`/`.mdx` are first-class extensions of
   the convention router; `$$route` is served by a virtual module so route
   configs never eagerly bundle the component.
+- `MDXProvider` and `solid-file-router/mdx`'s runtime `useMDXComponents` context
+  were removed — use the static `src/mdx-components.{tsx,ts,jsx,js}` file
+  convention (or `mdx.components` / `props.components`) instead.
 - `extendLoad` still works; `filter`/`pagesDir`/`transformPath` MDX options were
   removed (use plugin-level `ignore`/`pagesDir`, or a custom `router`).
 
@@ -190,6 +193,7 @@ removed — `<head>` content is owned by `useHead`.
 | `reloadOnChange`                                              | upstream HMR                                                       |
 | `infoDts`                                                     | `declare module 'solid-file-router' { interface RouteInfo {...} }` |
 | `routeProviders` / `mdxRouteProvider`                         | dynamic routes + `ssg.routes` / `crawlLinks` discovery             |
+| `MDXProvider` / `useMDXComponents` (from `solid-file-router/mdx`) | static `src/mdx-components.{tsx,ts,jsx,js}` or `mdx.components`    |
 | `inheritance` option                                          | per-route `inherit`                                                |
 | `serverEntry` + `renderTemplate` (plugin)                     | `ssg.serverEntry` + start handler                                  |
 | `route/path.ts` helpers                                       | `routePathFromFile` export                                         |

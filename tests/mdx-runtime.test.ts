@@ -1,11 +1,11 @@
 import { resolve } from 'node:path'
 
-import { createComponent, renderToString } from '@solidjs/web'
+import { renderToString } from '@solidjs/web'
 // @ts-expect-error jsdom does not ship TypeScript declarations
 import { JSDOM } from 'jsdom'
 import { build } from 'vite'
 import type { InlineConfig, Plugin } from 'vite'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { createMdxPlugin } from '../src/mdx/plugin'
 import { jsx, jsxDEV, jsxs } from '../src/mdx/runtime'
@@ -250,29 +250,59 @@ window.__testResult = {
     expect(testResult.article).toBe('plain article')
   })
 
-  it('shares MDXContext across re-evaluated runtime module instances', async () => {
-    vi.resetModules()
-    const { MDXProvider } = await import('../src/mdx/runtime')
-    vi.resetModules()
-    const { useMDXComponents } = await import('../src/mdx/runtime')
-
-    const Custom = (): string => 'custom'
-    let resolved: unknown
-    const Consumer = (): string => {
-      resolved = useMDXComponents()
-      return 'ok'
-    }
-
-    const html = renderToString(() =>
-      createComponent(MDXProvider, {
-        components: { Custom },
-        get children() {
-          return createComponent(Consumer, {})
+  it('resolves static components module without runtime context in SSR', async () => {
+    const virtualComponentsPath = resolve(import.meta.dirname, '__virtual_mdx_components__.js')
+    const staticSsrEntry = resolve(import.meta.dirname, '__virtual_mdx_static_ssr_entry__.js')
+    const componentsCode = `
+import { jsx } from 'solid-file-router/mdx'
+export function useMDXComponents(components = {}) {
+  return {
+    h1: (props) => jsx('h1', { ...props, 'data-static-h1': 'true' }),
+    ...components,
+  }
+}
+`
+    const entryCode = `
+import { renderToString } from '@solidjs/web'
+import { createComponent } from 'solid-js'
+import MDXContent from ${JSON.stringify(virtualMdxPath)}
+export function renderStaticFixture() {
+  return renderToString(() => createComponent(MDXContent, { components: { ProvidedComp: () => 'ok' } }))
+}
+`
+    const result = await build({
+      configFile: false,
+      logLevel: 'silent',
+      resolve: { alias: mdxAlias },
+      plugins: [
+        virtualModulePlugin({
+          [virtualMdxPath]: mdxSource,
+          [virtualComponentsPath]: componentsCode,
+          [staticSsrEntry]: entryCode,
+        }),
+        createMdxPlugin({ components: virtualComponentsPath }),
+      ],
+      ssr: { noExternal: true },
+      build: {
+        ssr: staticSsrEntry,
+        write: false,
+        minify: false,
+        rolldownOptions: {
+          output: { format: 'es', codeSplitting: false },
         },
-      }),
-    )
+      },
+    })
 
-    expect(html).toContain('ok')
-    expect((resolved as Record<string, unknown>).Custom).toBe(Custom)
+    const buildOutput = Array.isArray(result) ? result[0]! : result
+    const outputChunk = 'output' in buildOutput ? buildOutput.output[0] : undefined
+    const bundledCode = outputChunk && 'code' in outputChunk ? outputChunk.code : ''
+    expect(bundledCode).not.toBe('')
+
+    const mod = (await import(
+      `data:text/javascript;base64,${Buffer.from(bundledCode).toString('base64')}`
+    )) as { renderStaticFixture: () => string }
+    const html = mod.renderStaticFixture()
+    expect(html).toContain('data-static-h1="true"')
+    expect(html).toContain('Title</h1>')
   })
 })

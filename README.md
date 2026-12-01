@@ -118,8 +118,8 @@ Opt in to SSG with `fileRouter({ ssg: true })` and to Markdown/MDX with
 `fileRouter({ mdx: true })`. SSG requires `solid({ start: true, ssr: true })`
 and a `src/App.tsx`; MDX requires the optional `satteri` peer dependency and
 `.mdx` in the `@solidjs/vite-plugin` `extensions`. Pass an MDX options object to
-wrap generated content with `extendLoad`; its `mdxContent` expression can use the
-active `useMDXComponents()` map. Follow the dedicated guides for complete,
+wrap generated content with `extendLoad`, or add `src/mdx-components.tsx`
+for static component overrides. Follow the dedicated guides for complete,
 copyable setup.
 
 To combine route trees, pass an array to `pagesDir`, with optional per-entry

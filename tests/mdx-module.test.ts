@@ -1,6 +1,11 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { defineMdastPlugin } from 'satteri'
 import { describe, expect, it, vi } from 'vitest'
 
+import { createMdxPlugin } from '../src/mdx/plugin'
 import { compileMdx, compileMdxRouteModule } from '../src/mdx/router'
 import { resolveMdxComponents } from '../src/mdx/runtime'
 
@@ -30,12 +35,13 @@ title: Headings Guide
 `
 
 describe('compileMdx', () => {
-  it('emits route/frontmatter exports and a default component', async () => {
+  it('emits route/frontmatter exports and a default component without provider import by default', async () => {
     const { code } = await compileMdx(source, '/tmp/post.mdx')
     expect(code).toContain('export const route')
     expect(code).toContain('export const frontmatter')
     expect(code).toMatch(/export default \w+/)
     expect(code).not.toContain('createRoute')
+    expect(code).not.toContain('useMDXComponents')
     expect(code).not.toContain('<h1>')
   })
 
@@ -136,6 +142,42 @@ describe('compileMdx', () => {
     expect(code).toContain('id: "usage"')
     expect(code).toContain('id: "with-icon"')
     expect(code).toContain('id: "usage-2"')
+  })
+
+  it('wires mdx.components as static providerImportSource for both MDX and extendLoad', async () => {
+    const { code } = await compileMdx(source, '/tmp/post.mdx', {
+      components: '/app/src/mdx-components.tsx',
+      extendLoad: () => ({
+        mdxContent: '<MDXContent {...props} components={components} />',
+      }),
+    })
+    expect(code).toContain('"/app/src/mdx-components.tsx"')
+    expect(code).not.toContain(
+      "useMDXComponents as __sfr_mdx_components } from 'solid-file-router/mdx'",
+    )
+  })
+
+  it('auto-discovers src/mdx-components.tsx in createMdxPlugin', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'sfr-mdx-components-'))
+    try {
+      await mkdir(join(tempRoot, 'src'), { recursive: true })
+      const componentsFile = join(tempRoot, 'src', 'mdx-components.tsx')
+      await writeFile(componentsFile, 'export function useMDXComponents(c = {}) { return c }\n')
+
+      const plugin = createMdxPlugin({})
+      const configResolved = plugin.configResolved as
+        | ((config: { root: string }) => void)
+        | undefined
+      configResolved?.({ root: tempRoot })
+
+      const transform = plugin.transform as {
+        handler: (code: string, id: string) => Promise<string | undefined>
+      }
+      const out = await transform.handler(source, join(tempRoot, 'src', 'pages', 'post.mdx'))
+      expect(out).toContain(componentsFile.replaceAll('\\', '/'))
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
   })
 })
 

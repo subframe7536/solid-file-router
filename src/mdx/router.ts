@@ -54,9 +54,10 @@ export interface MdxHeadingsOptions {
 
 export interface MdxJsxOptions {
   /**
-   * Intrinsic HTML tags kept on `_components.<tag>` so `MDXProvider` or
-   * `props.components` can override them. All other static intrinsic tags are
-   * flattened to native JSX elements for Solid's compiler.
+   * Intrinsic HTML tags kept on `_components.<tag>` so `useMDXComponents()`
+   * (from your `mdx-components` module) or `props.components` can override them.
+   * All other static intrinsic tags are flattened to native JSX elements for
+   * Solid's compiler.
    */
   overrides?: ReadonlyArray<string>
 }
@@ -109,6 +110,17 @@ export interface MdxLoadExtension {
 
 export interface MdxOptions<TData = unknown> extends Omit<MdxCompileOptions, 'jsx'> {
   /**
+   * Module path or specifier exporting `useMDXComponents()` for static MDX
+   * component overrides (resolved relative to the Vite root when it is a
+   * relative path).
+   *
+   * When omitted, the Vite plugin automatically discovers
+   * `src/mdx-components.{tsx,ts,jsx,js}` or `mdx-components.{tsx,ts,jsx,js}`
+   * under the Vite root. If no file is found, MDX compiles without a provider
+   * import and uses `props.components` only.
+   */
+  components?: string
+  /**
    * Emit JSX syntax for `@solidjs/vite-plugin` instead of `jsx()` runtime
    * calls, flattening static intrinsic tags (`<_components.p>` -> `<p>`) and
    * stripping them from `Object.assign(...)` so Solid's compiler can optimize
@@ -153,6 +165,7 @@ interface CompiledMdxDocument extends Omit<MdxToJsResult, 'frontmatter'> {
   frontmatter: Record<string, unknown>
   routeConfig: MdxRouteConfig
   headings?: Array<MdxHeading>
+  providerImportSource?: string
 }
 
 interface ResolvedHeadingsConfig {
@@ -436,6 +449,7 @@ async function compileMdxDocument<TData>(
   options: MdxOptions<TData> = {},
 ): Promise<CompiledMdxDocument> {
   const {
+    components: componentsOption,
     extendLoad: _extendLoad,
     extendRoute: _extendRoute,
     headings: headingsOption,
@@ -490,13 +504,15 @@ async function compileMdxDocument<TData>(
       ? [...builtInHastPlugins, ...(compileOptions.hastPlugins ?? [])]
       : compileOptions.hastPlugins
 
+  const providerImportSource = compileOptions.providerImportSource ?? componentsOption
+
   const result = await mdxToJs(source, {
     // By default emit runtime calls through our `dynamic()`-backed jsx-runtime
     // so MDX works without extra compiler setup; when `jsx` is enabled, emit
     // native JSX for Solid's compiler and flatten static `_components.<tag>` tags.
     jsx: emitJsx,
     ...(emitJsx ? {} : { jsxImportSource: 'solid-file-router/mdx' }),
-    providerImportSource: 'solid-file-router/mdx',
+    ...(providerImportSource ? { providerImportSource } : {}),
     elementAttributeNameCase: 'html',
     stylePropertyNameCase: 'css',
     fileURL: pathToFileURL(sourcePath),
@@ -513,6 +529,7 @@ async function compileMdxDocument<TData>(
     code,
     frontmatter: parsed.data,
     routeConfig: parsed.routeConfig,
+    ...(providerImportSource ? { providerImportSource } : {}),
     ...(collectedHeadings ? { headings: collectedHeadings } : {}),
   }
 }
@@ -530,6 +547,7 @@ export interface CompiledMdxRouteData {
   frontmatter: Record<string, unknown>
   routeConfig: MdxRouteConfig
   data: Data
+  providerImportSource?: string
 }
 
 /**
@@ -562,12 +580,13 @@ export async function compileMdxRouteDocument<TData>(
     frontmatter: result.frontmatter,
     routeConfig: { ...result.routeConfig, ...extension?.routeConfig },
     data: result.data,
+    ...(result.providerImportSource ? { providerImportSource: result.providerImportSource } : {}),
   }
 }
 
 /** Renders the full route component module from a precompiled MDX route document. */
 export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxModuleResult {
-  const { document, extension, frontmatter, routeConfig, data } = compiled
+  const { document, extension, frontmatter, routeConfig, data, providerImportSource } = compiled
   const extraImports = (extension?.imports ?? [])
     .map((statement) => statement.trim())
     .filter(Boolean)
@@ -575,16 +594,28 @@ export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxMod
   let moduleCode = document.code
   let component = document.component
   if (extension?.mdxContent?.trim()) {
-    const runtimeName = getUniqueName(moduleCode, '__sfr_mdx_components')
     const contentName = getUniqueName(`${moduleCode}\n${extension.mdxContent}`, '__sfr_mdx_content')
+    const usesComponents = /\bcomponents\b/.test(extension.mdxContent)
+    const providerImports: Array<string> = []
+    const bodyLines: Array<string> = []
+    if (usesComponents) {
+      if (providerImportSource) {
+        const runtimeName = getUniqueName(moduleCode, '__sfr_mdx_components')
+        providerImports.push(
+          `import { useMDXComponents as ${runtimeName} } from ${JSON.stringify(providerImportSource)}`,
+        )
+        bodyLines.push(`  const components = ${runtimeName}()`)
+      } else {
+        bodyLines.push('  const components = {}')
+      }
+    }
+    const imports = [...providerImports, ...extraImports]
     moduleCode = [
-      `import { useMDXComponents as ${runtimeName} } from 'solid-file-router/mdx'`,
-      ...extraImports,
-      '',
+      ...(imports.length > 0 ? [...imports, ''] : []),
       moduleCode,
       '',
       `const ${contentName} = (props) => {`,
-      `  const components = ${runtimeName}()`,
+      ...bodyLines,
       `  return ${extension.mdxContent}`,
       '}',
     ].join('\n')

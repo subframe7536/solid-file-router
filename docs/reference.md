@@ -25,8 +25,9 @@ fileRouter(options?)
 
 `DefaultFileSystemRouter`, `routePathFromFile`, `createGlobMatcher`, plus
 types `DefaultFileSystemRouterConfig`, `SsgOptions`, `PrerenderRoutesSource`,
-`MdxOptions`, `RouteMetadata`, `RouteMetaTag`, `RouteMetadataLink`,
-`Promisable`.
+`MdxOptions`, `MdxJsxOptions`, `MdxHeading`, `MdxHeadingsOptions`,
+`MdxLoadContext`, `MdxLoadExtension`, `MdxRouteDocument`, `MdxRouteInput`,
+`RouteMetadata`, `RouteMetaTag`, `RouteMetadataLink`, `Promisable`.
 
 ## Runtime — `solid-file-router`
 
@@ -99,14 +100,13 @@ import routes, { pageRoutes } from 'virtual:routes'
 
 ## MDX runtime — `solid-file-router/mdx`
 
-| Export                                            | Notes                                                       |
-| ------------------------------------------------- | ----------------------------------------------------------- |
-| `MDXProvider`                                     | `components` prop overrides                                 |
-| `useMDXComponents`                                | `useMDXComponents(local)` merges                            |
-| `jsx`, `jsxs`, `Fragment`                         | Automatic jsx-runtime for Satteri output (`Dynamic`-backed) |
-| `MDXComponent`, `MDXComponents`, `MdxRouteConfig` | types                                                       |
+| Export                                            | Notes                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------- |
+| `resolveMdxComponents`                            | Converts string tag entries to cached `dynamic()` components  |
+| `jsx`, `jsxs`, `jsxDEV`, `Fragment`               | Automatic jsx-runtime for Satteri output (`dynamic()`-backed) |
+| `MDXComponent`, `MDXComponents`, `MdxRouteConfig` | types                                                         |
 
-Subpath alias `solid-file-router/mdx/jsx-runtime` maps to the same module.
+Subpath aliases `solid-file-router/mdx/jsx-runtime` and `solid-file-router/mdx/jsx-dev-runtime` map to the same module.
 
 ## Convention
 

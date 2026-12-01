@@ -66,19 +66,28 @@ compiled MDX component — it stays in its own lazy chunk.
 
 ## Component overrides
 
-`MDXProvider` supplies runtime component overrides; `useMDXComponents` merges
-local overrides:
+MDX component overrides use a static file convention instead of runtime context:
+create `src/mdx-components.tsx` (or `mdx-components.tsx` under the Vite root)
+exporting `useMDXComponents`:
 
 ```tsx
-import { MDXProvider } from 'solid-file-router/mdx'
+// src/mdx-components.tsx
+import type { MDXComponents } from 'solid-file-router/mdx'
 
-export default definePage((props) => (
-  <MDXProvider components={{ h1: CustomH1 }}>{props.children}</MDXProvider>
-))
+export function useMDXComponents(components: MDXComponents = {}): MDXComponents {
+  return {
+    h1: (props) => <h1 class="heading" {...props} />,
+    ...components,
+  }
+}
 ```
 
-Every MDX element — intrinsic or component — renders through `Dynamic`, which
-is the only path that works on both client and SSR.
+The plugin automatically discovers `src/mdx-components.{tsx,ts,jsx,js}` (or
+`mdx-components.{tsx,ts,jsx,js}`) and wires it as Satteri's
+`providerImportSource`. To use a custom path or package specifier, pass
+`mdx: { components: 'src/custom-mdx-components.tsx' }` (or Satteri's
+`providerImportSource`). When no custom module is present, MDX compiles without
+a provider import and uses `props.components` only.
 
 ## `extendLoad`
 
@@ -100,9 +109,26 @@ fileRouter({
 `mdxContent` is a JSX expression evaluated by the generated route component;
 `routeConfig` shallow-overrides the frontmatter-derived config.
 
-## SSR note
+## `jsx` mode & SSR note
 
-Satteri compiles with `jsx: false` and
-`jsxImportSource`/`providerImportSource` = `solid-file-router/mdx` — intrinsic
-expressions like `<_components.h1>` become runtime calls. Plain JSX output
-breaks Solid 2 SSR, which calls component expressions directly.
+By default Satteri compiles with `jsx: false` and
+`jsxImportSource: 'solid-file-router/mdx'`, routing intrinsic expressions like
+`<_components.h1>` through cached `dynamic()` components so they work on both
+client and SSR. Because Solid's JSX compiler does not transform `.mdx` in this
+mode, pass signal accessors directly (e.g. `{count}`) for reactive children.
+
+To compile MDX through Solid's JSX compiler (so standard `{count()}` expressions
+are reactive and static tags are optimized), enable `jsx`:
+
+```ts
+fileRouter({
+  mdx: {
+    jsx: true, // or { overrides: ['a', 'h1'] } to keep selected tags overridable
+  },
+})
+```
+
+With `jsx: true`, static intrinsic tags (`<_components.p>`, `<_components.h1>`)
+are flattened to native JSX elements. List any tags you still want to override
+via `mdx-components` or `props.components` in `jsx.overrides` (requires `.md`/`.mdx`
+in `@solidjs/vite-plugin`'s `extensions`).

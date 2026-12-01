@@ -75,9 +75,9 @@ expressions in the initializer are fine. Both helpers are identity functions.
 | Filename convention + `DefaultFileSystemRouter`                               | `src/convention.ts`            | `tests/convention.test.ts`      |
 | `createFileRouter`, `definePage`/`defineRoute`, inheritance, `useHead`, draft | `src/index.ts`, `src/route.ts` | `tests/adapter.test.ts`         |
 | SSG prerender + preview fallback                                              | `src/ssg.ts`                   | `tests/ssg.test.ts`             |
-| MDX compile (route/frontmatter exports)                                       | `src/mdx/router.ts`            | `tests/mdx-module.test.ts`      |
+| MDX compile & Vite plugin (route/frontmatter, static `mdx-components`)        | `src/mdx/router.ts`, `src/mdx/plugin.ts` | `tests/mdx-module.test.ts`      |
 | MDX frontmatter parsing                                                       | `src/mdx/frontmatter.ts`       | `tests/mdx-frontmatter.test.ts` |
-| MDX Solid 2 runtime + jsx-runtime                                             | `src/mdx/runtime.ts`           | —                               |
+| MDX Solid 2 runtime + jsx-runtime                                             | `src/mdx/runtime.ts`           | `tests/mdx-runtime.test.ts`     |
 | `virtual:routes` + `*.mdx` declarations                                       | `client.d.ts`                  | `tests/` (indirect)             |
 
 ## Behavioral Invariants
@@ -125,23 +125,31 @@ expressions in the initializer are fine. Both helpers are identity functions.
 
 ### MDX
 
-- `jsx: false` + `jsxImportSource`/`providerImportSource` =
-  `solid-file-router/mdx` — intrinsic and component elements route through
-  `Dynamic` (the only path valid on both client and SSR).
+- Default `jsx: false` compiles with `jsxImportSource: 'solid-file-router/mdx'`,
+  routing intrinsic elements through cached `dynamic()` components so they work
+  on both client and SSR. Enabling `mdx: { jsx: true | { overrides } }` emits
+  native JSX for Solid's compiler and flattens non-overridden `_components.<tag>`
+  tags (wrapping overridden tags with `resolveMdxComponents`).
+- Component overrides use a static file convention
+  (`src/mdx-components.{tsx,ts,jsx,js}` or `mdx-components.{tsx,ts,jsx,js}`, or
+  `mdx.components`) wired as Satteri's `providerImportSource` — there is no
+  runtime `MDXContext` or `MDXProvider`. When absent, MDX compiles without a
+  provider import and uses `props.components` only.
 - `$$route` points at `virtual:sfr-mdx-route:<src>` — re-compiles only
   `route`/`frontmatter` exports so the component never lands in the manifest
   chunk.
 
 ## Change-to-Test Matrix
 
-| Change                           | Narrow verification                                                   |
-| -------------------------------- | --------------------------------------------------------------------- |
-| Filename conventions, ignores    | `pnpm test -- tests/convention.test.ts`                               |
-| Inheritance, metadata, draft     | `pnpm test -- tests/adapter.test.ts`                                  |
-| SSG paths, filename map, filters | `pnpm test -- tests/ssg.test.ts`                                      |
-| MDX module/frontmatter shape     | `pnpm test -- tests/mdx-module.test.ts tests/mdx-frontmatter.test.ts` |
-| Plugin/options/pipeline          | `pnpm play:build`                                                     |
-| SSG end-to-end                   | `pnpm play:ssg:build`                                                 |
+| Change                           | Narrow verification                                                                              |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Filename conventions, ignores    | `pnpm test -- tests/convention.test.ts`                                                          |
+| Inheritance, metadata, draft     | `pnpm test -- tests/adapter.test.ts`                                                             |
+| SSG paths, filename map, filters | `pnpm test -- tests/ssg.test.ts`                                                                 |
+| MDX module/runtime/frontmatter   | `pnpm test -- tests/mdx-module.test.ts tests/mdx-runtime.test.ts tests/mdx-frontmatter.test.ts` |
+| MDX browser HMR end-to-end       | `pnpm build && pnpm test:e2e`                                                                    |
+| Plugin/options/pipeline          | `pnpm play:build`                                                                                |
+| SSG end-to-end                   | `pnpm play:ssg:build`                                                                            |
 
 Required full verification for production changes:
 
