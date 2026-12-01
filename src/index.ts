@@ -14,6 +14,7 @@ export {
   collectRouteMeta,
   definePage,
   defineRoute,
+  mergeRouteMetadata,
   staticPathsOf,
   type ErrorComponentProps,
   type RouteConfig,

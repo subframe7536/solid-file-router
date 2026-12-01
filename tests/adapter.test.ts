@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 
-import { adaptFileRoutes, collectRouteMeta, defineRoute } from '../src/route'
+import { adaptFileRoutes, collectRouteMeta, defineRoute, mergeRouteMetadata } from '../src/route'
 
 const comp = (name: string): Component => {
   const c = (): null => null
@@ -85,6 +85,104 @@ describe('adaptFileRoutes', () => {
     const { routeInfo, routeMetadata } = collectRouteMeta(tree() as any)
     expect(routeInfo['/']).toEqual({ name: 'index' })
     expect(routeMetadata['/about']).toEqual({ title: 'About' })
+  })
+
+  it('inherits and merges route metadata by key across nested routes', () => {
+    const nested = [
+      {
+        path: '/',
+        component: comp('App'),
+        metadata: {
+          title: 'Site',
+          description: 'Site description',
+          meta: [
+            { property: 'og:site_name', content: 'Moraine' },
+            { property: 'og:image', content: '/og.png' },
+            { property: 'og:title', content: 'Site' },
+          ],
+          links: [{ rel: 'alternate', href: '/rss.xml' }],
+        },
+        children: [
+          {
+            path: '/docs',
+            component: comp('Docs'),
+            metadata: {
+              title: 'Docs | Site',
+              canonical: 'https://example.com/docs',
+              meta: [{ property: 'og:title', content: 'Docs | Site' }],
+              links: [{ rel: 'alternate', href: '/docs.md' }],
+            },
+          },
+          {
+            path: '/isolated',
+            component: comp('Isolated'),
+            inherit: { metadata: false },
+            metadata: { title: 'Isolated' },
+          },
+        ],
+      },
+    ] as const
+
+    const adapted = adaptFileRoutes(nested as any)
+    const collected = collectRouteMeta(nested as any)
+
+    const expectedDocs = {
+      title: 'Docs | Site',
+      description: 'Site description',
+      canonical: 'https://example.com/docs',
+      meta: [
+        { property: 'og:site_name', content: 'Moraine' },
+        { property: 'og:image', content: '/og.png' },
+        { property: 'og:title', content: 'Docs | Site' },
+      ],
+      links: [
+        { rel: 'alternate', href: '/rss.xml' },
+        { rel: 'alternate', href: '/docs.md' },
+      ],
+    }
+
+    expect(adapted.routeMetadata['/docs']).toEqual(expectedDocs)
+    expect(collected.routeMetadata['/docs']).toEqual(expectedDocs)
+    expect(adapted.routeMetadata['/isolated']).toEqual({ title: 'Isolated' })
+    expect(collected.routeMetadata['/isolated']).toEqual({ title: 'Isolated' })
+  })
+})
+
+describe('mergeRouteMetadata', () => {
+  it('overrides matching meta keys and canonical link while keeping distinct entries', () => {
+    const merged = mergeRouteMetadata(
+      {
+        title: 'Base',
+        canonical: 'https://example.com/',
+        meta: [
+          { name: 'twitter:card', content: 'summary_large_image' },
+          { name: 'twitter:title', content: 'Base' },
+        ],
+        links: [
+          { rel: 'canonical', href: 'https://example.com/' },
+          { rel: 'icon', href: '/favicon.ico' },
+        ],
+      },
+      {
+        title: 'Child',
+        canonical: 'https://example.com/child',
+        meta: [{ name: 'twitter:title', content: 'Child' }],
+        links: [{ rel: 'canonical', href: 'https://example.com/child' }],
+      },
+    )
+
+    expect(merged).toEqual({
+      title: 'Child',
+      canonical: 'https://example.com/child',
+      meta: [
+        { name: 'twitter:card', content: 'summary_large_image' },
+        { name: 'twitter:title', content: 'Child' },
+      ],
+      links: [
+        { rel: 'icon', href: '/favicon.ico' },
+        { rel: 'canonical', href: 'https://example.com/child' },
+      ],
+    })
   })
 })
 

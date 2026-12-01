@@ -1,6 +1,12 @@
 import { pathToFileURL } from 'node:url'
 
-import type { Data, MdxCompileOptions, MdxToJsResult } from 'satteri'
+import type {
+  Data,
+  HastPluginDefinition,
+  MdastPluginInstance,
+  MdxCompileOptions,
+  MdxToJsResult,
+} from 'satteri'
 
 import type { Promisable } from '../const'
 
@@ -11,6 +17,39 @@ import {
 } from './frontmatter'
 import type { MdxFrontmatterBlock, MdxRouteConfig } from './frontmatter'
 
+export interface MdxHeading {
+  /** Heading depth from 1 (`h1`) to 6 (`h6`). */
+  depth: number
+  /** Plain text content of the heading. */
+  text: string
+  /** Deduplicated anchor slug for the heading. */
+  slug: string
+}
+
+export interface MdxHeadingsOptions {
+  /**
+   * Minimum heading depth to include in `document.headings`.
+   * @default 2
+   */
+  minDepth?: number
+  /**
+   * Maximum heading depth to include in `document.headings`.
+   * @default 6
+   */
+  maxDepth?: number
+  /**
+   * Custom slug generator for heading text. Duplicate slugs are automatically
+   * disambiguated with `-2`, `-3`, ...
+   */
+  slugify?: (text: string) => string
+  /**
+   * Whether to inject `id` attributes onto heading elements during full MDX
+   * compilation (h1–h6, preserving any existing `id`).
+   * @default true
+   */
+  injectIds?: boolean
+}
+
 export interface MdxRouteInput {
   /** Original Markdown or MDX source. */
   source: string
@@ -18,6 +57,8 @@ export interface MdxRouteInput {
   frontmatter: Record<string, unknown>
   /** Native route configuration parsed from frontmatter. */
   routeConfig: MdxRouteConfig
+  /** Extracted Markdown headings when `mdx.headings` is enabled. */
+  headings?: Array<MdxHeading>
 }
 
 export interface MdxRouteDocument extends MdxRouteInput {
@@ -42,16 +83,26 @@ export interface MdxLoadContext<TData = unknown> {
 
 export interface MdxLoadExtension {
   /**
+   * Extra import statements prepended to the generated component module
+   * (for example, to import layout wrappers or virtual data modules used in `mdxContent`).
+   */
+  imports?: ReadonlyArray<string>
+  /**
    * JSX expression rendered by the generated route component.
-   * The expression can reference `props`, `components`, and `MDXContent`.
-   * @default 'MDXContent'
+   * Can reference `props`, `MDXContent`, and `components`.
    */
   mdxContent?: string
-  /** Shallow overrides for the frontmatter-derived route configuration. */
+  /** Extra route configuration merged on top of frontmatter config. */
   routeConfig?: Partial<MdxRouteConfig>
 }
 
 export interface MdxOptions<TData = unknown> extends MdxCompileOptions {
+  /**
+   * Extract Markdown headings into `document.headings` for both `extendRoute`
+   * and `extendLoad`, and inject matching `id` attributes onto heading elements
+   * during full compilation.
+   */
+  headings?: boolean | MdxHeadingsOptions
   /** Extends the generated route module without taking over MDX compilation. */
   extendLoad?: (
     document: Readonly<MdxRouteDocument>,
@@ -74,11 +125,55 @@ export type { MdxRouteConfig } from './frontmatter'
 
 const REG_MDX_DEFAULT_EXPORT = /\n?export default MDXContent;\s*/
 const REG_FRONTMATTER_EXPORT = /\bexport\s+(?:const|let|var|function|class)\s+frontmatter\b/
+const HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
 let satteriPromise: Promise<typeof import('satteri')> | undefined
 
 interface CompiledMdxDocument extends Omit<MdxToJsResult, 'frontmatter'> {
   frontmatter: Record<string, unknown>
   routeConfig: MdxRouteConfig
+  headings?: Array<MdxHeading>
+}
+
+interface ResolvedHeadingsConfig {
+  minDepth: number
+  maxDepth: number
+  slugify: (text: string) => string
+  injectIds: boolean
+}
+
+function defaultSlugify(value: string): string {
+  const slug = value
+    .replaceAll(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replaceAll(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .replaceAll(/[^a-zA-Z0-9]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '')
+    .toLowerCase()
+  return slug || 'section'
+}
+
+function resolveHeadingsConfig(
+  option: MdxOptions['headings'],
+): ResolvedHeadingsConfig | undefined {
+  if (!option) {
+    return undefined
+  }
+  const config = option === true ? {} : option
+  return {
+    minDepth: config.minDepth ?? 2,
+    maxDepth: config.maxDepth ?? 6,
+    slugify: config.slugify ?? defaultSlugify,
+    injectIds: config.injectIds ?? true,
+  }
+}
+
+function createHeadingSlugger(slugify: (text: string) => string): (text: string) => string {
+  const counts = new Map<string, number>()
+  return (text: string): string => {
+    const base = slugify(text) || 'section'
+    const next = (counts.get(base) ?? 0) + 1
+    counts.set(base, next)
+    return next === 1 ? base : `${base}-${next}`
+  }
 }
 
 function getUniqueName(code: string, baseName: string): string {
@@ -103,16 +198,93 @@ async function getSatteri(): Promise<typeof import('satteri')> {
   }
 }
 
+async function extractMdxHeadings(
+  source: string,
+  features: MdxCompileOptions['features'],
+  config: ResolvedHeadingsConfig,
+): Promise<Array<MdxHeading>> {
+  const { createMdxMdastHandle, dropHandle, resolveMdastSubscriptions, visitMdastHandle } =
+    await getSatteri()
+  const headings: Array<MdxHeading> = []
+  const nextSlug = createHeadingSlugger(config.slugify)
+  const handle = createMdxMdastHandle(source, features, false)
+
+  try {
+    const plugin: MdastPluginInstance = {
+      heading(node, ctx) {
+        const text = ctx.textContent(node).trim()
+        const slug = nextSlug(text)
+        if (node.depth >= config.minDepth && node.depth <= config.maxDepth && text) {
+          headings.push({ depth: node.depth, text, slug })
+        }
+      },
+    }
+    const subscriptions = resolveMdastSubscriptions(plugin)
+    await visitMdastHandle(handle, plugin, subscriptions, source, undefined, undefined, 'mdx')
+  } finally {
+    dropHandle(handle)
+  }
+
+  return headings
+}
+
 async function compileMdxDocument<TData>(
   source: string,
   sourcePath: string,
   options: MdxOptions<TData> = {},
 ): Promise<CompiledMdxDocument> {
-  const { extendLoad: _extendLoad, extendRoute: _extendRoute, ...compileOptions } = options
+  const {
+    extendLoad: _extendLoad,
+    extendRoute: _extendRoute,
+    headings: headingsOption,
+    ...compileOptions
+  } = options
   if (compileOptions.outputFormat && compileOptions.outputFormat !== 'program') {
     throw new Error('[solid-file-router] MDX routes require Satteri outputFormat="program"')
   }
-  const { mdxToJs } = await getSatteri()
+  const { defineHastPlugin, mdxToJs } = await getSatteri()
+  const headingsConfig = resolveHeadingsConfig(headingsOption)
+  const collectedHeadings: Array<MdxHeading> | undefined = headingsConfig ? [] : undefined
+  const builtInHastPlugins: Array<() => HastPluginDefinition> = []
+
+  if (headingsConfig && collectedHeadings) {
+    builtInHastPlugins.push(() => {
+      const nextSlug = createHeadingSlugger(headingsConfig.slugify)
+      return defineHastPlugin({
+        name: 'solid-file-router:headings',
+        element: {
+          filter: [...HEADING_TAGS],
+          visit(node, ctx) {
+            const depth = Number.parseInt(node.tagName.slice(1), 10)
+            const text = ctx.textContent(node).trim()
+            const existingId =
+              typeof node.properties?.id === 'string' && node.properties.id
+                ? node.properties.id
+                : undefined
+            const slug = existingId ?? nextSlug(text)
+            if (depth >= headingsConfig.minDepth && depth <= headingsConfig.maxDepth && text) {
+              collectedHeadings.push({ depth, text, slug })
+            }
+            if (headingsConfig.injectIds && !existingId) {
+              return {
+                ...node,
+                properties: {
+                  ...node.properties,
+                  id: slug,
+                },
+              }
+            }
+          },
+        },
+      })
+    })
+  }
+
+  const hastPlugins =
+    builtInHastPlugins.length > 0
+      ? [...builtInHastPlugins, ...(compileOptions.hastPlugins ?? [])]
+      : compileOptions.hastPlugins
+
   const result = await mdxToJs(source, {
     // Solid 2 SSR calls component expressions directly, so `<_components.h1>`
     // cannot compile there — emit runtime calls through our own jsx-runtime
@@ -125,6 +297,7 @@ async function compileMdxDocument<TData>(
     fileURL: pathToFileURL(sourcePath),
     data: {},
     ...compileOptions,
+    ...(hastPlugins ? { hastPlugins } : {}),
   } as const)
   const parsed = await parseMdxFrontmatter(
     (result.frontmatter as MdxFrontmatterBlock | null | undefined) ?? null,
@@ -133,6 +306,7 @@ async function compileMdxDocument<TData>(
     ...result,
     frontmatter: parsed.data,
     routeConfig: parsed.routeConfig,
+    ...(collectedHeadings ? { headings: collectedHeadings } : {}),
   }
 }
 
@@ -169,6 +343,7 @@ export async function compileMdxRouteDocument<TData>(
     frontmatter: result.frontmatter,
     routeConfig: result.routeConfig,
     data: result.data,
+    ...(result.headings ? { headings: result.headings } : {}),
   }
   const extension = await options.extendLoad?.(
     document,
@@ -186,6 +361,9 @@ export async function compileMdxRouteDocument<TData>(
 /** Renders the full route component module from a precompiled MDX route document. */
 export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxModuleResult {
   const { document, extension, frontmatter, routeConfig, data } = compiled
+  const extraImports = (extension?.imports ?? [])
+    .map((statement) => statement.trim())
+    .filter(Boolean)
 
   let moduleCode = document.code
   let component = document.component
@@ -194,6 +372,7 @@ export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxMod
     const contentName = getUniqueName(`${moduleCode}\n${extension.mdxContent}`, '__sfr_mdx_content')
     moduleCode = [
       `import { useMDXComponents as ${runtimeName} } from 'solid-file-router/mdx'`,
+      ...extraImports,
       '',
       moduleCode,
       '',
@@ -203,6 +382,8 @@ export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxMod
       '}',
     ].join('\n')
     component = contentName
+  } else if (extraImports.length > 0) {
+    moduleCode = [...extraImports, '', moduleCode].join('\n')
   }
 
   const code = [
@@ -235,11 +416,16 @@ export async function extractMdxRouteData<TData>(
   context?: MdxLoadContext<TData>,
 ): Promise<ExtractedMdxRouteData> {
   const parsed = await parseMdxFrontmatter(extractMdxFrontmatterBlock(source))
+  const headingsConfig = resolveHeadingsConfig(options.headings)
+  const headings = headingsConfig
+    ? await extractMdxHeadings(source, options.features, headingsConfig)
+    : undefined
   const routeOverride = await options.extendRoute?.(
     {
       source,
       frontmatter: parsed.data,
       routeConfig: parsed.routeConfig,
+      ...(headings ? { headings } : {}),
     },
     context ?? { path: sourcePath, sourcePath },
   )
