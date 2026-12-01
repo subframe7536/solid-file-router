@@ -182,20 +182,20 @@ removed — `<head>` content is owned by `useHead`.
 
 ## Removed / replaced API
 
-| v0.7                                                          | v1                                                                 |
-| ------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `createRoute`                                                 | `export const route` + `defineRoute` + `definePage` default export |
-| `generatePath`                                                | `Router.paths`                                                     |
-| `createClientEntry` / `createServerEntry`                     | `render` / start `App.tsx`                                         |
-| `FileRouter` (virtual export)                                 | `createFileRouter()`                                               |
-| `readRouteInfo` / `routeInfo` virtual export                  | `Router.routeInfo`                                                 |
-| `RouteMetadataManager`, `__routeMetadataRoot__`, head markers | `useHead`                                                          |
-| `reloadOnChange`                                              | upstream HMR                                                       |
-| `infoDts`                                                     | `declare module 'solid-file-router' { interface RouteInfo {...} }` |
-| `routeProviders` / `mdxRouteProvider`                         | dynamic routes + `ssg.routes` / `crawlLinks` discovery             |
+| v0.7                                                              | v1                                                                 |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `createRoute`                                                     | `export const route` + `defineRoute` + `definePage` default export |
+| `generatePath`                                                    | `Router.paths`                                                     |
+| `createClientEntry` / `createServerEntry`                         | `render` / start `App.tsx`                                         |
+| `FileRouter` (virtual export)                                     | `createFileRouter()`                                               |
+| `readRouteInfo` / `routeInfo` virtual export                      | `Router.routeInfo`                                                 |
+| `RouteMetadataManager`, `__routeMetadataRoot__`, head markers     | `useHead`                                                          |
+| `reloadOnChange`                                                  | upstream HMR                                                       |
+| `infoDts`                                                         | `declare module 'solid-file-router' { interface RouteInfo {...} }` |
+| `routeProviders` / `mdxRouteProvider`                             | dynamic routes + `ssg.routes` / `crawlLinks` discovery             |
 | `MDXProvider` / `useMDXComponents` (from `solid-file-router/mdx`) | static `src/mdx-components.{tsx,ts,jsx,js}` or `mdx.components`    |
-| `inheritance` option                                          | per-route `inherit`                                                |
-| `serverEntry` + `renderTemplate` (plugin)                     | `ssg.serverEntry` + start handler                                  |
-| `route/path.ts` helpers                                       | `routePathFromFile` export                                         |
-| `A` component                                                 | `<a>`                                                              |
-| `createResource`                                              | Solid 2 async signals / `query`                                    |
+| `inheritance` option                                              | per-route `inherit`                                                |
+| `serverEntry` + `renderTemplate` (plugin)                         | `ssg.serverEntry` + start handler                                  |
+| `route/path.ts` helpers                                           | `routePathFromFile` export                                         |
+| `A` component                                                     | `<a>`                                                              |
+| `createResource`                                                  | Solid 2 async signals / `query`                                    |

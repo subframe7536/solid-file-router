@@ -69,16 +69,16 @@ expressions in the initializer are fine. Both helpers are identity functions.
 
 ## Repository Source Map
 
-| Concern                                                                       | Primary source                 | Primary tests                   |
-| ----------------------------------------------------------------------------- | ------------------------------ | ------------------------------- |
-| Vite preset, options, router wiring                                           | `src/plugin.ts`                | `tests/convention.test.ts`      |
-| Filename convention + `DefaultFileSystemRouter`                               | `src/convention.ts`            | `tests/convention.test.ts`      |
-| `createFileRouter`, `definePage`/`defineRoute`, inheritance, `useHead`, draft | `src/index.ts`, `src/route.ts` | `tests/adapter.test.ts`         |
-| SSG prerender + preview fallback                                              | `src/ssg.ts`                   | `tests/ssg.test.ts`             |
+| Concern                                                                       | Primary source                           | Primary tests                   |
+| ----------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------- |
+| Vite preset, options, router wiring                                           | `src/plugin.ts`                          | `tests/convention.test.ts`      |
+| Filename convention + `DefaultFileSystemRouter`                               | `src/convention.ts`                      | `tests/convention.test.ts`      |
+| `createFileRouter`, `definePage`/`defineRoute`, inheritance, `useHead`, draft | `src/index.ts`, `src/route.ts`           | `tests/adapter.test.ts`         |
+| SSG prerender + preview fallback                                              | `src/ssg.ts`                             | `tests/ssg.test.ts`             |
 | MDX compile & Vite plugin (route/frontmatter, static `mdx-components`)        | `src/mdx/router.ts`, `src/mdx/plugin.ts` | `tests/mdx-module.test.ts`      |
-| MDX frontmatter parsing                                                       | `src/mdx/frontmatter.ts`       | `tests/mdx-frontmatter.test.ts` |
-| MDX Solid 2 runtime + jsx-runtime                                             | `src/mdx/runtime.ts`           | `tests/mdx-runtime.test.ts`     |
-| `virtual:routes` + `*.mdx` declarations                                       | `client.d.ts`                  | `tests/` (indirect)             |
+| MDX frontmatter parsing                                                       | `src/mdx/frontmatter.ts`                 | `tests/mdx-frontmatter.test.ts` |
+| MDX Solid 2 runtime + jsx-runtime                                             | `src/mdx/runtime.ts`                     | `tests/mdx-runtime.test.ts`     |
+| `virtual:routes` + `*.mdx` declarations                                       | `client.d.ts`                            | `tests/` (indirect)             |
 
 ## Behavioral Invariants
 
@@ -141,15 +141,15 @@ expressions in the initializer are fine. Both helpers are identity functions.
 
 ## Change-to-Test Matrix
 
-| Change                           | Narrow verification                                                                              |
-| -------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Filename conventions, ignores    | `pnpm test -- tests/convention.test.ts`                                                          |
-| Inheritance, metadata, draft     | `pnpm test -- tests/adapter.test.ts`                                                             |
-| SSG paths, filename map, filters | `pnpm test -- tests/ssg.test.ts`                                                                 |
+| Change                           | Narrow verification                                                                             |
+| -------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Filename conventions, ignores    | `pnpm test -- tests/convention.test.ts`                                                         |
+| Inheritance, metadata, draft     | `pnpm test -- tests/adapter.test.ts`                                                            |
+| SSG paths, filename map, filters | `pnpm test -- tests/ssg.test.ts`                                                                |
 | MDX module/runtime/frontmatter   | `pnpm test -- tests/mdx-module.test.ts tests/mdx-runtime.test.ts tests/mdx-frontmatter.test.ts` |
-| MDX browser HMR end-to-end       | `pnpm build && pnpm test:e2e`                                                                    |
-| Plugin/options/pipeline          | `pnpm play:build`                                                                                |
-| SSG end-to-end                   | `pnpm play:ssg:build`                                                                            |
+| MDX browser HMR end-to-end       | `pnpm build && pnpm test:e2e`                                                                   |
+| Plugin/options/pipeline          | `pnpm play:build`                                                                               |
+| SSG end-to-end                   | `pnpm play:ssg:build`                                                                           |
 
 Required full verification for production changes:
 
