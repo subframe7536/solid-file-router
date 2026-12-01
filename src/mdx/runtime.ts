@@ -13,50 +13,6 @@ export type MDXComponents = {
   wrapper?: MDXComponent<ParentProps>
 }
 
-const intrinsicNames = [
-  'a',
-  'aside',
-  'blockquote',
-  'br',
-  'code',
-  'del',
-  'details',
-  'div',
-  'em',
-  'figcaption',
-  'figure',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'hr',
-  'img',
-  'input',
-  'kbd',
-  'li',
-  'mark',
-  'ol',
-  'p',
-  'pre',
-  'section',
-  'span',
-  'strong',
-  'sub',
-  'summary',
-  'sup',
-  'table',
-  'tbody',
-  'td',
-  'tfoot',
-  'th',
-  'thead',
-  'tr',
-  'ul',
-  'video',
-] as const
-
 const tagComponents = new Map<string, Component<Record<string, unknown>>>()
 
 function getTagComponent(tag: string): Component<Record<string, unknown>> {
@@ -68,12 +24,9 @@ function getTagComponent(tag: string): Component<Record<string, unknown>> {
   return comp
 }
 
-const intrinsicComponents = Object.fromEntries(
-  intrinsicNames.map((name) => [name, getTagComponent(name)]),
-) as MDXComponents
-
+const EMPTY_COMPONENTS: MDXComponents = {}
 const MDX_CONTEXT_ID = Symbol.for('solid-file-router.mdxContext')
-const MDXContext = createContext<MDXComponents>(intrinsicComponents)
+const MDXContext = createContext<MDXComponents>(EMPTY_COMPONENTS)
 Object.assign(MDXContext, { id: MDX_CONTEXT_ID })
 
 /** Provides runtime component overrides to descendants rendered from MDX. */
@@ -91,7 +44,7 @@ export function MDXProvider(props: ParentProps<{ components?: MDXComponents }>):
 }
 
 /**
- * Resolves intrinsic and locally supplied MDX component overrides.
+ * Resolves runtime and locally supplied MDX component overrides.
  * @default `{}` for `localComponents`.
  */
 export function useMDXComponents(localComponents: MDXComponents = {}): MDXComponents {
