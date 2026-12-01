@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url'
 
+import MagicString from 'magic-string'
 import type {
   Data,
   HastPluginDefinition,
@@ -7,6 +8,7 @@ import type {
   MdxCompileOptions,
   MdxToJsResult,
 } from 'satteri'
+import { parseSync } from 'vite'
 
 import type { Promisable } from '../const'
 
@@ -48,6 +50,15 @@ export interface MdxHeadingsOptions {
    * @default true
    */
   injectIds?: boolean
+}
+
+export interface MdxJsxOptions {
+  /**
+   * Intrinsic HTML tags kept on `_components.<tag>` so `MDXProvider` or
+   * `props.components` can override them. All other static intrinsic tags are
+   * flattened to native JSX elements for Solid's compiler.
+   */
+  overrides?: ReadonlyArray<string>
 }
 
 export interface MdxRouteInput {
@@ -96,7 +107,17 @@ export interface MdxLoadExtension {
   routeConfig?: Partial<MdxRouteConfig>
 }
 
-export interface MdxOptions<TData = unknown> extends MdxCompileOptions {
+export interface MdxOptions<TData = unknown> extends Omit<MdxCompileOptions, 'jsx'> {
+  /**
+   * Emit JSX syntax for `@solidjs/vite-plugin` instead of `jsx()` runtime
+   * calls, flattening static intrinsic tags (`<_components.p>` -> `<p>`) and
+   * stripping them from `Object.assign(...)` so Solid's compiler can optimize
+   * them directly.
+   *
+   * Requires `.md`/`.mdx` in `@solidjs/vite-plugin`'s `extensions`.
+   * @default false
+   */
+  jsx?: boolean | MdxJsxOptions
   /**
    * Extract Markdown headings into `document.headings` for both `extendRoute`
    * and `extendLoad`, and inject matching `id` attributes onto heading elements
@@ -139,6 +160,187 @@ interface ResolvedHeadingsConfig {
   maxDepth: number
   slugify: (text: string) => string
   injectIds: boolean
+}
+
+interface AstNode {
+  type: string
+  start: number
+  end: number
+  name?: string | AstNode
+  value?: unknown
+  id?: AstNode | null
+  init?: AstNode | null
+  callee?: AstNode | null
+  arguments?: Array<AstNode>
+  object?: AstNode | null
+  property?: AstNode | null
+  key?: AstNode | null
+  computed?: boolean
+  properties?: Array<AstNode>
+  [key: string]: unknown
+}
+
+function isAstNode(value: unknown): value is AstNode {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { type?: unknown }).type === 'string'
+  )
+}
+
+function walkAst(node: AstNode, visit: (node: AstNode) => void): void {
+  visit(node)
+  for (const value of Object.values(node)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isAstNode(item)) {
+          walkAst(item, visit)
+        }
+      }
+    } else if (isAstNode(value)) {
+      walkAst(value, visit)
+    }
+  }
+}
+
+function getStaticPropertyKey(node: AstNode): string | undefined {
+  if (node.computed || !node.key) {
+    return undefined
+  }
+  if (node.key.type === 'Identifier' && typeof node.key.name === 'string') {
+    return node.key.name
+  }
+  if (node.key.type === 'Literal' && typeof node.key.value === 'string') {
+    return node.key.value
+  }
+  return undefined
+}
+
+function isObjectAssignCall(node: AstNode): boolean {
+  return (
+    node.type === 'CallExpression' &&
+    node.callee?.type === 'MemberExpression' &&
+    node.callee.object?.type === 'Identifier' &&
+    node.callee.object.name === 'Object' &&
+    node.callee.property?.type === 'Identifier' &&
+    node.callee.property.name === 'assign'
+  )
+}
+
+/**
+ * Strips static intrinsic tag defaults from `_components = Object.assign({ ... }, ...)`
+ * and rewrites `<_components.tag>` / `</_components.tag>` to `<tag>` / `</tag>`
+ * unless the tag is listed in `overrides`.
+ */
+function flattenStaticMdxJsx(
+  code: string,
+  sourcePath: string,
+  overrides?: ReadonlyArray<string>,
+): string {
+  const parsed = parseSync(sourcePath, code, { lang: 'jsx', sourceType: 'module' })
+  const error = parsed.errors[0]
+  if (error) {
+    throw new SyntaxError(`Failed to parse ${sourcePath}:\n${error.message || String(error)}`)
+  }
+  const program = parsed.program as unknown as AstNode
+  const overrideSet = new Set(overrides ?? [])
+  const flattenedTags = new Map<string, string>()
+  const ms = new MagicString(code)
+  let needsResolver = false
+  let resolveHelperName: string | undefined
+
+  walkAst(program, (node) => {
+    if (
+      node.type !== 'VariableDeclarator' ||
+      node.id?.type !== 'Identifier' ||
+      node.id.name !== '_components' ||
+      !node.init
+    ) {
+      return
+    }
+
+    const staticObject = isObjectAssignCall(node.init)
+      ? node.init.arguments?.[0]?.type === 'ObjectExpression'
+        ? node.init.arguments[0]
+        : undefined
+      : node.init.type === 'ObjectExpression'
+        ? node.init
+        : undefined
+
+    if (!staticObject) {
+      return
+    }
+
+    const keptParts: Array<string> = []
+    let removedAny = false
+    let keptOverrideTag = false
+
+    for (const prop of staticObject.properties ?? []) {
+      if (
+        prop.type === 'Property' &&
+        isAstNode(prop.value) &&
+        prop.value.type === 'Literal' &&
+        typeof prop.value.value === 'string'
+      ) {
+        const key = getStaticPropertyKey(prop)
+        if (key !== undefined) {
+          if (overrideSet.has(key)) {
+            keptOverrideTag = true
+            keptParts.push(code.slice(prop.start, prop.end))
+          } else {
+            flattenedTags.set(key, prop.value.value)
+            removedAny = true
+          }
+          continue
+        }
+      }
+      keptParts.push(code.slice(prop.start, prop.end))
+    }
+
+    if (removedAny) {
+      ms.overwrite(
+        staticObject.start,
+        staticObject.end,
+        keptParts.length > 0 ? `{ ${keptParts.join(', ')} }` : '{}',
+      )
+    }
+
+    if (keptOverrideTag) {
+      needsResolver = true
+      resolveHelperName ??= getUniqueName(code, '__sfr_resolve_components')
+      ms.prependLeft(node.init.start, `${resolveHelperName}(`)
+      ms.appendRight(node.init.end, ')')
+    }
+  })
+
+  if (flattenedTags.size > 0) {
+    walkAst(program, (node) => {
+      if (node.type !== 'JSXOpeningElement' && node.type !== 'JSXClosingElement') {
+        return
+      }
+      const jsxName = node.name
+      if (
+        !isAstNode(jsxName) ||
+        jsxName.type !== 'JSXMemberExpression' ||
+        jsxName.object?.type !== 'JSXIdentifier' ||
+        jsxName.object.name !== '_components' ||
+        jsxName.property?.type !== 'JSXIdentifier' ||
+        typeof jsxName.property.name !== 'string'
+      ) {
+        return
+      }
+      const tag = flattenedTags.get(jsxName.property.name)
+      if (tag !== undefined) {
+        ms.overwrite(jsxName.start, jsxName.end, tag)
+      }
+    })
+  }
+
+  if (needsResolver && resolveHelperName) {
+    ms.prepend(`import { resolveMdxComponents as ${resolveHelperName} } from 'solid-file-router/mdx'\n`)
+  }
+
+  return ms.hasChanged() ? ms.toString() : code
 }
 
 function defaultSlugify(value: string): string {
@@ -235,12 +437,15 @@ async function compileMdxDocument<TData>(
     extendLoad: _extendLoad,
     extendRoute: _extendRoute,
     headings: headingsOption,
+    jsx: jsxOption,
     ...compileOptions
   } = options
   if (compileOptions.outputFormat && compileOptions.outputFormat !== 'program') {
     throw new Error('[solid-file-router] MDX routes require Satteri outputFormat="program"')
   }
   const { defineHastPlugin, mdxToJs } = await getSatteri()
+  const emitJsx = Boolean(jsxOption)
+  const jsxOverrides = typeof jsxOption === 'object' ? jsxOption.overrides : undefined
   const headingsConfig = resolveHeadingsConfig(headingsOption)
   const collectedHeadings: Array<MdxHeading> | undefined = headingsConfig ? [] : undefined
   const builtInHastPlugins: Array<() => HastPluginDefinition> = []
@@ -284,11 +489,11 @@ async function compileMdxDocument<TData>(
       : compileOptions.hastPlugins
 
   const result = await mdxToJs(source, {
-    // Solid 2 SSR calls component expressions directly, so `<_components.h1>`
-    // cannot compile there — emit runtime calls through our own jsx-runtime
-    // (`dynamic()`-backed) instead of JSX syntax.
-    jsx: false,
-    jsxImportSource: 'solid-file-router/mdx',
+    // By default emit runtime calls through our `dynamic()`-backed jsx-runtime
+    // so MDX works without extra compiler setup; when `jsx` is enabled, emit
+    // native JSX for Solid's compiler and flatten static `_components.<tag>` tags.
+    jsx: emitJsx,
+    ...(emitJsx ? {} : { jsxImportSource: 'solid-file-router/mdx' }),
     providerImportSource: 'solid-file-router/mdx',
     elementAttributeNameCase: 'html',
     stylePropertyNameCase: 'css',
@@ -300,8 +505,12 @@ async function compileMdxDocument<TData>(
   const parsed = await parseMdxFrontmatter(
     (result.frontmatter as MdxFrontmatterBlock | null | undefined) ?? null,
   )
+  const code = emitJsx
+    ? flattenStaticMdxJsx(result.code, sourcePath, jsxOverrides)
+    : result.code
   return {
     ...result,
+    code,
     frontmatter: parsed.data,
     routeConfig: parsed.routeConfig,
     ...(collectedHeadings ? { headings: collectedHeadings } : {}),

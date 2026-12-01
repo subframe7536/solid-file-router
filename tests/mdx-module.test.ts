@@ -2,6 +2,7 @@ import { defineMdastPlugin } from 'satteri'
 import { describe, expect, it, vi } from 'vitest'
 
 import { compileMdx, compileMdxRouteModule } from '../src/mdx/router'
+import { resolveMdxComponents } from '../src/mdx/runtime'
 
 const source = `---
 title: Test Post
@@ -10,7 +11,7 @@ draft: true
 
 # Hello
 
-World **bold**.
+World **bold** and [link](/docs).
 `
 
 const headingsSource = `---
@@ -35,12 +36,43 @@ describe('compileMdx', () => {
     expect(code).toContain('export const frontmatter')
     expect(code).toMatch(/export default \w+/)
     expect(code).not.toContain('createRoute')
+    expect(code).not.toContain('<h1>')
   })
 
   it('parses frontmatter route config', async () => {
     const { routeConfig, frontmatter } = await compileMdx(source, '/tmp/post.mdx')
     expect(frontmatter.title).toBe('Test Post')
     expect(routeConfig.draft).toBe(true)
+  })
+
+  it('flattens static intrinsic tags to native JSX when jsx: true', async () => {
+    const { code } = await compileMdx(source, '/tmp/post.mdx', { jsx: true })
+    expect(code).toContain('<h1>Hello</h1>')
+    expect(code).toContain('<strong>bold</strong>')
+    expect(code).toContain('<a href="/docs">link</a>')
+    expect(code).not.toContain('_components.h1')
+    expect(code).not.toContain('_components.p')
+    expect(code).not.toContain('_components.strong')
+    expect(code).not.toContain('_components.a')
+    expect(code).not.toContain('h1: "h1"')
+    expect(code).not.toContain('resolveMdxComponents')
+  })
+
+  it('keeps overridden tags on _components and wraps with resolveMdxComponents', async () => {
+    const { code } = await compileMdx(source, '/tmp/post.mdx', {
+      jsx: { overrides: ['a'] },
+    })
+    expect(code).toContain('<h1>Hello</h1>')
+    expect(code).toContain('<strong>bold</strong>')
+    expect(code).toContain('<_components.a href="/docs">link</_components.a>')
+    expect(code).not.toContain('_components.h1')
+    expect(code).not.toContain('_components.p')
+    expect(code).toContain('resolveMdxComponents')
+
+    const customA = (): null => null
+    const resolved = resolveMdxComponents({ a: 'a', custom: customA })
+    expect(typeof resolved.a).toBe('function')
+    expect(resolved.custom).toBe(customA)
   })
 
   it('prepends extra imports from extendLoad with and without mdxContent', async () => {

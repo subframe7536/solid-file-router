@@ -52,6 +52,22 @@ export function useMDXComponents(localComponents: MDXComponents = {}): MDXCompon
 }
 
 /**
+ * Converts any string tag entries in an MDX `_components` map into cached
+ * `dynamic()` components so JSX member expressions (`<_components.a>`) work
+ * in Solid 2 even when an overridden tag has no provider/prop implementation.
+ */
+export function resolveMdxComponents(
+  components: Record<string, unknown>,
+): Record<string, unknown> {
+  for (const [key, value] of Object.entries(components)) {
+    if (typeof value === 'string') {
+      components[key] = getTagComponent(value)
+    }
+  }
+  return components
+}
+
+/**
  * Automatic JSX runtime used by compiled MDX output. Invokes function components
  * directly with `createComponent` so `component` props and reactive getters are
  * preserved; routes non-function elements (such as intrinsic tag strings) through

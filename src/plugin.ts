@@ -26,6 +26,7 @@ export type { EagerRouteMatcher } from './fs'
 export type {
   MdxHeading,
   MdxHeadingsOptions,
+  MdxJsxOptions,
   MdxLoadContext,
   MdxLoadExtension,
   MdxOptions,
