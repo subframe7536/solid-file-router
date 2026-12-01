@@ -72,10 +72,10 @@ export interface SfrRouteConfig<T = unknown> {
   /** Error boundary fallback component. */
   errorComponent?: Component<ErrorComponentProps>
   /**
-   * `false` disables loading/error inheritance; `{ loading: false }` /
-   * `{ error: false }` disables it selectively.
+   * `false` disables loading/error/metadata inheritance; `{ loading: false }` /
+   * `{ error: false }` / `{ metadata: false }` disables it selectively.
    */
-  inherit?: boolean | { loading?: boolean; error?: boolean }
+  inherit?: boolean | { loading?: boolean; error?: boolean; metadata?: boolean }
   /** Declarative head metadata applied via `useHead`. */
   metadata?: RouteMetadata
   /** Route only exists during development. */
@@ -129,9 +129,13 @@ export type RouteEntry = {
 interface InheritContext {
   loading?: Component<RouteSectionProps>
   error?: Component<ErrorComponentProps>
+  metadata?: RouteMetadata
 }
 
-function inheritAllowed(inherit: SfrRouteConfig['inherit'], key: 'loading' | 'error'): boolean {
+function inheritAllowed(
+  inherit: SfrRouteConfig['inherit'],
+  key: 'loading' | 'error' | 'metadata',
+): boolean {
   if (inherit === false) {
     return false
   }
@@ -139,6 +143,90 @@ function inheritAllowed(inherit: SfrRouteConfig['inherit'], key: 'loading' | 'er
     return inherit[key] !== false
   }
   return true
+}
+
+function getMetaKey(tag: RouteMetaTag): string | undefined {
+  if (tag.name !== undefined) {
+    return `name:${tag.name}`
+  }
+  return tag.property !== undefined ? `property:${tag.property}` : undefined
+}
+
+function mergeMetaTags(
+  parent: ReadonlyArray<RouteMetaTag> | undefined,
+  child: ReadonlyArray<RouteMetaTag> | undefined,
+): Array<RouteMetaTag> | undefined {
+  if (!parent?.length) {
+    return child ? [...child] : undefined
+  }
+  if (!child?.length) {
+    return [...parent]
+  }
+  const childKeys = new Set<string>()
+  for (const tag of child) {
+    const key = getMetaKey(tag)
+    if (key !== undefined) {
+      childKeys.add(key)
+    }
+  }
+  const merged: Array<RouteMetaTag> = []
+  for (const tag of parent) {
+    const key = getMetaKey(tag)
+    if (key === undefined || !childKeys.has(key)) {
+      merged.push(tag)
+    }
+  }
+  merged.push(...child)
+  return merged
+}
+
+function getLinkKey(link: RouteMetadataLink): string {
+  return link.rel === 'canonical' ? 'rel:canonical' : `rel:${link.rel}:${link.href}`
+}
+
+function mergeLinks(
+  parent: ReadonlyArray<RouteMetadataLink> | undefined,
+  child: ReadonlyArray<RouteMetadataLink> | undefined,
+): Array<RouteMetadataLink> | undefined {
+  if (!parent?.length) {
+    return child ? [...child] : undefined
+  }
+  if (!child?.length) {
+    return [...parent]
+  }
+  const childKeys = new Set(child.map(getLinkKey))
+  const merged = parent.filter((link) => !childKeys.has(getLinkKey(link)))
+  merged.push(...child)
+  return merged
+}
+
+/**
+ * Merges parent and child `RouteMetadata` by key: child scalar fields override
+ * parent fields, `meta` tags replace parent entries with matching `name` or
+ * `property`, and `links` deduplicate by `rel` (for `canonical`) or `rel`+`href`.
+ */
+export function mergeRouteMetadata(
+  parent: RouteMetadata | undefined,
+  child: RouteMetadata | undefined,
+): RouteMetadata | undefined {
+  if (!parent) {
+    return child
+  }
+  if (!child) {
+    return parent
+  }
+  const title = child.title ?? parent.title
+  const description = child.description ?? parent.description
+  const canonical = child.canonical ?? parent.canonical
+  const meta = mergeMetaTags(parent.meta, child.meta)
+  const links = mergeLinks(parent.links, child.links)
+  return {
+    ...(title !== undefined ? { title } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(canonical !== undefined ? { canonical } : {}),
+    ...(meta !== undefined ? { meta } : {}),
+    ...(links !== undefined ? { links } : {}),
+  }
 }
 
 function metadataToHeadTags(metadata: RouteMetadata): Array<HeadTag> {
@@ -173,7 +261,7 @@ function metadataToHeadTags(metadata: RouteMetadata): Array<HeadTag> {
   for (const link of metadata.links ?? []) {
     tags.push({
       tag: 'link',
-      key: `rel:${link.rel}:${link.href}`,
+      key: getLinkKey(link),
       props: { rel: link.rel, href: link.href },
     })
   }
@@ -243,7 +331,11 @@ export function collectRouteMeta(entries: ReadonlyArray<RouteEntry>): RouteMetaC
   const routeInfo: Record<string, RouteInfo> = {}
   const routeMetadata: Record<string, RouteMetadata> = {}
 
-  const visit = (entry: RouteEntry, parentPath: string): void => {
+  const visit = (
+    entry: RouteEntry,
+    parentPath: string,
+    parentMetadata: RouteMetadata | undefined,
+  ): void => {
     if (!DEV && entry.draft === true) {
       return
     }
@@ -254,19 +346,22 @@ export function collectRouteMeta(entries: ReadonlyArray<RouteEntry>): RouteMetaC
     if (info) {
       routeInfo[key] = info
     }
-    if (entry.metadata) {
-      routeMetadata[key] = entry.metadata
+    const metadata = inheritAllowed(entry.inherit, 'metadata')
+      ? mergeRouteMetadata(parentMetadata, entry.metadata)
+      : entry.metadata
+    if (metadata) {
+      routeMetadata[key] = metadata
     }
     if (entry.children) {
       const children = Array.isArray(entry.children) ? entry.children : [entry.children]
       for (const child of children) {
-        visit(child, path)
+        visit(child, path, metadata)
       }
     }
   }
 
   for (const entry of entries) {
-    visit(entry, '')
+    visit(entry, '', undefined)
   }
 
   return { routeInfo, routeMetadata }
@@ -295,6 +390,9 @@ export function adaptFileRoutes(entries: ReadonlyArray<RouteEntry>): AdaptResult
     const error = inheritAllowed(entry.inherit, 'error')
       ? (entry.errorComponent ?? parent.error)
       : entry.errorComponent
+    const effectiveMetadata = inheritAllowed(entry.inherit, 'metadata')
+      ? mergeRouteMetadata(parent.metadata, entry.metadata)
+      : entry.metadata
     const childPath = typeof entry.path === 'string' ? entry.path : ''
     const path = (parentPath.endsWith('/') ? parentPath.slice(0, -1) : parentPath) + childPath
     const key = path || '/'
@@ -302,10 +400,10 @@ export function adaptFileRoutes(entries: ReadonlyArray<RouteEntry>): AdaptResult
     if (info) {
       routeInfo[key] = info
     }
-    if (entry.metadata) {
-      routeMetadata[key] = entry.metadata
+    if (effectiveMetadata) {
+      routeMetadata[key] = effectiveMetadata
     }
-    const context: InheritContext = { loading, error }
+    const context: InheritContext = { loading, error, metadata: effectiveMetadata }
     const children = entry.children
       ? (Array.isArray(entry.children) ? entry.children : [entry.children]).flatMap((child) => {
           const adapted = visit(child, context, path)
@@ -316,15 +414,18 @@ export function adaptFileRoutes(entries: ReadonlyArray<RouteEntry>): AdaptResult
       loadingComponent: _l,
       errorComponent: _e,
       inherit: _i,
-      metadata,
+      metadata: ownMetadata,
       draft: _d,
       ...rest
     } = entry
+    // Ancestor layouts already register their own `useHead` tags; only apply
+    // merged metadata on routes that declare their own `metadata`.
+    const headMetadata = ownMetadata ? effectiveMetadata : undefined
     return {
       ...rest,
       component:
-        entry.component || loading || error || metadata
-          ? wrapRouteComponent(entry.component ?? (() => null), metadata, loading, error)
+        entry.component || loading || error || headMetadata
+          ? wrapRouteComponent(entry.component ?? (() => null), headMetadata, loading, error)
           : undefined,
       children: children?.length ? children : undefined,
     }

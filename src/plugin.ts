@@ -24,6 +24,9 @@ export type { DefaultFileSystemRouterConfig } from './convention'
 export type { Promisable } from './const'
 export type { EagerRouteMatcher } from './fs'
 export type {
+  MdxHeading,
+  MdxHeadingsOptions,
+  MdxJsxOptions,
   MdxLoadContext,
   MdxLoadExtension,
   MdxOptions,
@@ -57,7 +60,7 @@ export interface FileRouterPluginOption<TData = unknown> {
   pagesDir?: PagesDirOption
   /**
    * Globs matched against file paths relative to `pagesDir`. Matched files
-   * are not routes (e.g. `hooks/**`, `**\/*.test.tsx`). Files under a
+   * are not routes (e.g. `hooks/**`, `test/*.{test,bench}.tsx`). Files under a
    * `_`-prefixed segment are already skipped by the filename convention.
    * Ignored when `router` is given.
    * @default []
