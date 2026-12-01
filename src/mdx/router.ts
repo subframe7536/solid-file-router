@@ -151,9 +151,7 @@ function defaultSlugify(value: string): string {
   return slug || 'section'
 }
 
-function resolveHeadingsConfig(
-  option: MdxOptions['headings'],
-): ResolvedHeadingsConfig | undefined {
+function resolveHeadingsConfig(option: MdxOptions['headings']): ResolvedHeadingsConfig | undefined {
   if (!option) {
     return undefined
   }
