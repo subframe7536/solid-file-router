@@ -47,9 +47,9 @@ describe('compileMdx', () => {
 
   it('flattens static intrinsic tags to native JSX when jsx: true', async () => {
     const { code } = await compileMdx(source, '/tmp/post.mdx', { jsx: true })
-    expect(code).toContain('<h1>Hello</h1>')
-    expect(code).toContain('<strong>bold</strong>')
-    expect(code).toContain('<a href="/docs">link</a>')
+    expect(code).toContain('<h1>{"Hello"}</h1>')
+    expect(code).toContain('<strong>{"bold"}</strong>')
+    expect(code).toContain('<a href="/docs">{"link"}</a>')
     expect(code).not.toContain('_components.h1')
     expect(code).not.toContain('_components.p')
     expect(code).not.toContain('_components.strong')
@@ -62,9 +62,9 @@ describe('compileMdx', () => {
     const { code } = await compileMdx(source, '/tmp/post.mdx', {
       jsx: { overrides: ['a'] },
     })
-    expect(code).toContain('<h1>Hello</h1>')
-    expect(code).toContain('<strong>bold</strong>')
-    expect(code).toContain('<_components.a href="/docs">link</_components.a>')
+    expect(code).toContain('<h1>{"Hello"}</h1>')
+    expect(code).toContain('<strong>{"bold"}</strong>')
+    expect(code).toContain('<_components.a href="/docs">{"link"}</_components.a>')
     expect(code).not.toContain('_components.h1')
     expect(code).not.toContain('_components.p')
     expect(code).toContain('resolveMdxComponents')

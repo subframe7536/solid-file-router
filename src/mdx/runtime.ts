@@ -56,9 +56,7 @@ export function useMDXComponents(localComponents: MDXComponents = {}): MDXCompon
  * `dynamic()` components so JSX member expressions (`<_components.a>`) work
  * in Solid 2 even when an overridden tag has no provider/prop implementation.
  */
-export function resolveMdxComponents(
-  components: Record<string, unknown>,
-): Record<string, unknown> {
+export function resolveMdxComponents(components: Record<string, unknown>): Record<string, unknown> {
   for (const [key, value] of Object.entries(components)) {
     if (typeof value === 'string') {
       components[key] = getTagComponent(value)

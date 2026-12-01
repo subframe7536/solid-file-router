@@ -337,7 +337,9 @@ function flattenStaticMdxJsx(
   }
 
   if (needsResolver && resolveHelperName) {
-    ms.prepend(`import { resolveMdxComponents as ${resolveHelperName} } from 'solid-file-router/mdx'\n`)
+    ms.prepend(
+      `import { resolveMdxComponents as ${resolveHelperName} } from 'solid-file-router/mdx'\n`,
+    )
   }
 
   return ms.hasChanged() ? ms.toString() : code
@@ -505,9 +507,7 @@ async function compileMdxDocument<TData>(
   const parsed = await parseMdxFrontmatter(
     (result.frontmatter as MdxFrontmatterBlock | null | undefined) ?? null,
   )
-  const code = emitJsx
-    ? flattenStaticMdxJsx(result.code, sourcePath, jsxOverrides)
-    : result.code
+  const code = emitJsx ? flattenStaticMdxJsx(result.code, sourcePath, jsxOverrides) : result.code
   return {
     ...result,
     code,
