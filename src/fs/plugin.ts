@@ -18,7 +18,7 @@ import type {
 import { serializeTypes } from './types-gen'
 import { debounce, fileSystemWatcher } from './watcher'
 
-export const DEFAULT_EXTENSIONS = ['js', 'jsx', 'ts', 'tsx', 'tsrx']
+export const DEFAULT_EXTENSIONS = ['js', 'jsx', 'ts', 'tsx']
 export const DEFAULT_MODULE_ID = 'virtual:file-routes'
 export const flagsId = 'filesystem-routing/flags'
 export const resolvedFlagsId = `\0${flagsId}`

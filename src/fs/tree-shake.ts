@@ -4,17 +4,35 @@ import MagicString from 'magic-string'
 import { parseSync } from 'vite'
 import type { Plugin } from 'vite'
 
-const PICKABLE_EXTENSIONS = new Set(['js', 'jsx', 'ts', 'tsx'])
+import { logger } from '../const'
+
+/** Extensions whose modules can be narrowed with `?pick=`. */
+const PICKABLE_EXTENSIONS = new Set(['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'mts', 'cts'])
+/** Picked by the MDX plugin instead of this transform. */
+const MARKDOWN_EXTENSIONS = new Set(['md', 'mdx'])
+/** Style imports dropped when `$css` is not picked (Vite's CSS languages). */
+const REG_STYLE_IMPORT = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:\?.*)?$/
+const warnedExtensions = new Set<string>()
+
+function parseLang(path: string): 'jsx' | 'ts' | 'tsx' {
+  const ext = extname(path).slice(1)
+  if (ext === 'tsx') {
+    return 'tsx'
+  }
+  return ext === 'ts' || ext === 'mts' || ext === 'cts' ? 'ts' : 'jsx'
+}
 
 const TYPE_ONLY_ANCESTORS = new Set([
   'TSArrayType',
   'TSClassImplements',
   'TSConditionalType',
   'TSConstructorType',
+  'TSDeclareFunction',
   'TSFunctionType',
   'TSImportType',
   'TSIndexedAccessType',
   'TSInferType',
+  'TSInterfaceDeclaration',
   'TSInterfaceHeritage',
   'TSIntersectionType',
   'TSLiteralType',
@@ -25,6 +43,7 @@ const TYPE_ONLY_ANCESTORS = new Set([
   'TSTemplateLiteralType',
   'TSThisType',
   'TSTupleType',
+  'TSTypeAliasDeclaration',
   'TSTypeLiteral',
   'TSTypeOperator',
   'TSTypePredicate',
@@ -152,7 +171,11 @@ function isClassLike(node: AstNode): boolean {
 }
 
 function isNamedDeclaration(node: AstNode | null | undefined): boolean {
-  return node?.type === 'FunctionDeclaration' || node?.type === 'ClassDeclaration'
+  return (
+    node?.type === 'FunctionDeclaration' ||
+    node?.type === 'ClassDeclaration' ||
+    node?.type === 'TSDeclareFunction'
+  )
 }
 
 function isExportWrapper(node: AstNode | undefined): boolean {
@@ -190,6 +213,7 @@ function isReference(
       return grandparent?.type !== 'ObjectPattern'
     case 'MethodDefinition':
     case 'TSAbstractMethodDefinition':
+    case 'TSMethodSignature':
       return parent.key === node ? Boolean(parent.computed) : false
     case 'PropertyDefinition':
     case 'AccessorProperty':
@@ -304,10 +328,12 @@ function declareBinding(scope: Scope, name: string, declaration: AstNode, kind: 
   }
 }
 
-function crawl(
-  program: AstNode,
-  tree: TreeState,
-): { bindingOf: (identifier: AstNode) => Binding | undefined } {
+interface CrawlResult {
+  bindingOf: (identifier: AstNode) => Binding | undefined
+  bindings: Array<Binding>
+}
+
+function crawl(program: AstNode, tree: TreeState): CrawlResult {
   const { parents, removed, unexported, localDeclarators } = tree
   const scopes = new Map<AstNode, Scope>()
   const references: Array<[string, Scope, AstNode]> = []
@@ -345,7 +371,10 @@ function crawl(
       return
     }
     switch (node.type) {
+      // Overload signatures are type-only: neither their name nor their
+      // parameters are value references or bindings.
       case 'TSTypeAnnotation':
+      case 'TSDeclareFunction':
         return
       case 'TSImportEqualsDeclaration':
         if (node.id?.name) {
@@ -546,7 +575,12 @@ function crawl(
     return lookup(scopes.get(node), identifier.name)
   }
 
-  return { bindingOf }
+  const bindings: Array<Binding> = []
+  for (const scope of new Set(scopes.values())) {
+    bindings.push(...scope.bindings.values())
+  }
+
+  return { bindingOf, bindings }
 }
 
 function isTypeOnly(reference: AstNode, tree: TreeState): boolean {
@@ -633,21 +667,38 @@ function isKeptWithDeadBinding(identifier: AstNode, parents: Map<AstNode, AstNod
   )
 }
 
+/** The identifier a pattern slot binds, through one `= default` layer. */
+function slotIdentifier(target: unknown): AstNode | undefined {
+  if (!isAstNode(target)) {
+    return undefined
+  }
+  if (target.type === 'Identifier') {
+    return target
+  }
+  if (target.type === 'AssignmentPattern' && target.left?.type === 'Identifier') {
+    return target.left
+  }
+  return undefined
+}
+
 function patternLocals(pattern: AstNode): Array<[AstNode, AstNode]> {
   if (pattern.type === 'ObjectPattern') {
     return (pattern.properties ?? []).flatMap((property): Array<[AstNode, AstNode]> => {
-      const local = property.type === 'Property' ? property.value : property.argument
-      return isAstNode(local) && local.type === 'Identifier' ? [[property, local]] : []
+      const local =
+        property.type === 'Property'
+          ? slotIdentifier(property.value)
+          : property.argument?.type === 'Identifier'
+            ? property.argument
+            : undefined
+      return local ? [[property, local]] : []
     })
   }
   return (pattern.elements ?? []).flatMap((element): Array<[AstNode, AstNode]> => {
-    if (element?.type === 'Identifier') {
-      return [[element, element]]
-    }
     if (element?.type === 'RestElement' && element.argument?.type === 'Identifier') {
       return [[element, element.argument]]
     }
-    return []
+    const local = slotIdentifier(element)
+    return element && local ? [[element, local]] : []
   })
 }
 
@@ -815,7 +866,9 @@ function removeUnreachable(
 
   for (const binding of dead) {
     for (const owner of candidateOwners.get(binding) ?? []) {
-      if (owner.type !== 'VariableDeclarator' && !removed.has(owner)) {
+      // Destructured-export slots are left to the sweep, which keeps the
+      // pattern and its `...rest` semantics consistent.
+      if (isNamedDeclaration(owner) && !removed.has(owner)) {
         removeStatement(owner, tree)
       }
     }
@@ -1072,6 +1125,222 @@ function render(node: AstNode, code: string, output: MagicString, tree: TreeStat
   })
 }
 
+/** A removal set that records insertion order so sweeps can release refs incrementally. */
+class RemovalLog extends Set<AstNode> {
+  readonly added: Array<AstNode> = []
+
+  override add(node: AstNode): this {
+    if (!this.has(node)) {
+      this.added.push(node)
+    }
+    return super.add(node)
+  }
+}
+
+/**
+ * Removes dead sweepable declarations to a fixed point in near-linear time:
+ * bindings are resolved once, and each removed subtree releases the
+ * references it held, queueing the declarations that became dead.
+ */
+function sweepDead(program: AstNode, tree: TreeState, sweepable: Set<AstNode>): void {
+  const { parents, removed } = tree
+  const { bindingOf, bindings } = crawl(program, tree)
+
+  const counts = new Map<Binding, number>()
+  const heldBy = new Map<AstNode, Array<Binding>>()
+  for (const binding of bindings) {
+    const isFunction = binding.declaration.type === 'FunctionDeclaration'
+    let count = 0
+    const references = binding.violations.concat(
+      binding.references.filter((reference) => !isTypeOnly(reference, tree)),
+    )
+    for (const reference of references) {
+      if (isFunction && isInside(reference, binding.declaration, parents)) {
+        continue
+      }
+      count++
+      const held = heldBy.get(reference)
+      if (held) {
+        held.push(binding)
+      } else {
+        heldBy.set(reference, [binding])
+      }
+    }
+    counts.set(binding, count)
+  }
+
+  const identifierBindings = new Map<AstNode, Binding | undefined>()
+  function bindingFor(identifier: AstNode): Binding | undefined {
+    if (!identifierBindings.has(identifier)) {
+      identifierBindings.set(identifier, bindingOf(identifier))
+    }
+    return identifierBindings.get(identifier)
+  }
+  function isDead(identifier: AstNode): boolean {
+    if (!sweepable.has(identifier)) {
+      return false
+    }
+    const binding = bindingFor(identifier)
+    return !binding || counts.get(binding) === 0
+  }
+
+  const sites: Array<AstNode> = []
+  const sitesOf = new Map<Binding, Array<AstNode>>()
+  function addSite(site: AstNode, identifiers: ReadonlyArray<AstNode>): void {
+    sites.push(site)
+    for (const identifier of identifiers) {
+      const binding = bindingFor(identifier)
+      if (binding) {
+        const list = sitesOf.get(binding)
+        if (list) {
+          list.push(site)
+        } else {
+          sitesOf.set(binding, [site])
+        }
+      }
+    }
+  }
+  function collectSites(node: AstNode): void {
+    if (removed.has(node)) {
+      return
+    }
+    if (node.type === 'VariableDeclarator') {
+      if (node.id?.type === 'Identifier') {
+        addSite(node, [node.id])
+      } else if (node.id?.type === 'ObjectPattern' || node.id?.type === 'ArrayPattern') {
+        addSite(
+          node,
+          patternLocals(node.id).map(([, local]) => local),
+        )
+      }
+    } else if (isFunctionLike(node) || isClassLike(node)) {
+      const identifier = boundIdentifier(node, parents)
+      if (identifier && !isOwnExpressionName(identifier, parents)) {
+        addSite(node, [identifier])
+      }
+    } else if (node.type === 'ImportDeclaration') {
+      for (const specifier of node.specifiers ?? []) {
+        if (specifier.local) {
+          addSite(specifier, [specifier.local])
+        }
+      }
+      return
+    }
+    forEachChild(node, collectSites)
+  }
+  collectSites(program)
+
+  function applySite(site: AstNode): void {
+    if (removed.has(site)) {
+      return
+    }
+    if (site.type === 'VariableDeclarator') {
+      if (site.id?.type === 'Identifier') {
+        if (isDead(site.id)) {
+          removeDeclarator(site, tree)
+        }
+      } else if (site.id?.type === 'ObjectPattern') {
+        // Removing `...rest` unblocks the other slots, so repeat until stable.
+        while (!removed.has(site) && sweepObjectPattern(site, isDead, tree)) {
+          continue
+        }
+      } else if (site.id?.type === 'ArrayPattern') {
+        sweepArrayPattern(site, isDead, tree)
+      }
+    } else if (isFunctionLike(site) || isClassLike(site)) {
+      const identifier = boundIdentifier(site, parents)
+      if (!identifier || !isDead(identifier)) {
+        return
+      }
+      const parent = parents.get(site)
+      if (parent?.type === 'VariableDeclarator') {
+        removeDeclarator(parent, tree)
+      } else if (parent?.type === 'AssignmentExpression') {
+        const statement = parents.get(parent)
+        if (statement?.type === 'ExpressionStatement') {
+          removeStatement(statement, tree)
+        }
+      } else {
+        removeStatement(site, tree)
+      }
+    } else if (site.local && isDead(site.local)) {
+      removed.add(site)
+      const declaration = parents.get(site)
+      const specifiers = declaration?.specifiers ?? []
+      if (declaration && specifiers.every((specifier) => removed.has(specifier))) {
+        removed.add(declaration)
+      }
+    }
+  }
+
+  const queue = [...sites]
+  const released = new Set<AstNode>()
+  function release(node: AstNode): void {
+    if (released.has(node)) {
+      return
+    }
+    released.add(node)
+    for (const binding of heldBy.get(node) ?? []) {
+      const count = (counts.get(binding) ?? 0) - 1
+      counts.set(binding, count)
+      if (count === 0) {
+        queue.push(...(sitesOf.get(binding) ?? []))
+      }
+    }
+    forEachChild(node, release)
+  }
+
+  const log = removed instanceof RemovalLog ? removed.added : []
+  let cursor = log.length
+  for (let index = 0; index < queue.length; index++) {
+    const site = queue[index]
+    if (site) {
+      applySite(site)
+    }
+    while (cursor < log.length) {
+      const node = log[cursor++]
+      if (node) {
+        release(node)
+      }
+    }
+  }
+}
+
+/**
+ * Drops overload signatures (`function f(a: string): void`) whose
+ * implementation was removed. Ambient `declare function` stays.
+ */
+function removeOrphanOverloads(program: AstNode, tree: TreeState): void {
+  const { removed } = tree
+  const statements = (program.body as Array<AstNode> | null | undefined) ?? []
+  const declarationOf = (node: AstNode): AstNode | null | undefined =>
+    isExportWrapper(node) ? node.declaration : node
+  const implemented = new Set<string>()
+  for (const statement of statements) {
+    const declaration = declarationOf(statement)
+    if (
+      !removed.has(statement) &&
+      declaration?.type === 'FunctionDeclaration' &&
+      !removed.has(declaration) &&
+      declaration.id?.name
+    ) {
+      implemented.add(declaration.id.name)
+    }
+  }
+  for (const statement of statements) {
+    const declaration = declarationOf(statement)
+    if (
+      declaration?.type === 'TSDeclareFunction' &&
+      !declaration.declare &&
+      declaration.id?.name &&
+      !implemented.has(declaration.id.name) &&
+      !removed.has(statement)
+    ) {
+      removeStatement(declaration, tree)
+    }
+  }
+}
+
 /**
  * Eliminates unpicked exports and their dead dependencies from a module's source.
  */
@@ -1080,8 +1349,9 @@ export function pickExports(
   id: string,
   pick: Array<string>,
 ): { code: string; map: ReturnType<MagicString['generateMap']> } {
-  const parsed = parseSync(id, code, {
-    lang: extname(id.split('?')[0] ?? id) === '.ts' ? 'ts' : 'tsx',
+  const path = id.split('?')[0] ?? id
+  const parsed = parseSync(path, code, {
+    lang: parseLang(path),
     astType: 'ts',
     sourceType: 'module',
   })
@@ -1103,7 +1373,7 @@ export function pickExports(
 
   const tree: TreeState = {
     parents,
-    removed: new Set<AstNode>(),
+    removed: new RemovalLog(),
     unexported: new Set<AstNode>(),
     localDeclarators: new Set<AstNode>(),
   }
@@ -1117,7 +1387,7 @@ export function pickExports(
       case 'ImportDeclaration':
         if (
           typeof node.source?.value === 'string' &&
-          node.source.value.endsWith('.css') &&
+          REG_STYLE_IMPORT.test(node.source.value) &&
           !pick.includes('$css')
         ) {
           const specifiers = node.specifiers ?? []
@@ -1171,13 +1441,17 @@ export function pickExports(
           }
         } else if (declaration?.type === 'VariableDeclaration') {
           for (const declarator of declaration.declarations ?? []) {
+            // A destructuring declarator is un-exported only when none of its
+            // names is picked; partially picked patterns stay exported whole.
+            const identifiers = patternIdentifiers(declarator.id)
             if (
-              declarator.id?.type === 'Identifier' &&
-              declarator.id.name &&
-              !pick.includes(declarator.id.name)
+              identifiers.length &&
+              identifiers.every((identifier) => identifier.name && !pick.includes(identifier.name))
             ) {
               localDeclarators.add(declarator)
-              candidates.add(declarator.id)
+              for (const identifier of identifiers) {
+                candidates.add(identifier)
+              }
             }
           }
         }
@@ -1217,68 +1491,19 @@ export function pickExports(
   collect(program)
   removeUnreachable(program, tree, sweepable, candidates)
 
-  let changed: boolean
-  do {
-    changed = false
-    const { bindingOf } = crawl(program, tree)
-    const isDead = (identifier: AstNode): boolean =>
-      sweepable.has(identifier) && !isBindingReferenced(bindingOf(identifier), tree, false)
-    const sweep = (node: AstNode): void => {
-      if (removed.has(node)) {
-        return
-      }
-      if (node.type === 'VariableDeclarator') {
-        if (node.id?.type === 'Identifier') {
-          if (isDead(node.id) && removeDeclarator(node, tree)) {
-            changed = true
-          }
-        } else if (node.id?.type === 'ObjectPattern') {
-          changed = sweepObjectPattern(node, isDead, tree) || changed
-        } else if (node.id?.type === 'ArrayPattern') {
-          changed = sweepArrayPattern(node, isDead, tree) || changed
-        }
-      } else if (isFunctionLike(node) || isClassLike(node)) {
-        const identifier = boundIdentifier(node, parents)
-        if (identifier && !isOwnExpressionName(identifier, parents) && isDead(identifier)) {
-          const parent = parents.get(node)
-          if (parent?.type === 'VariableDeclarator') {
-            changed = removeDeclarator(parent, tree) || changed
-          } else if (parent?.type === 'AssignmentExpression') {
-            const statement = parents.get(parent)
-            if (statement?.type === 'ExpressionStatement') {
-              removeStatement(statement, tree)
-              changed = true
-            }
-          } else {
-            removeStatement(node, tree)
-            changed = true
-          }
-        }
-      } else if (node.type === 'ImportDeclaration') {
-        const specifiers = node.specifiers ?? []
-        for (const specifier of specifiers) {
-          if (!removed.has(specifier) && specifier.local && isDead(specifier.local)) {
-            removed.add(specifier)
-            changed = true
-          }
-        }
-        if (specifiers.length && specifiers.every((s) => removed.has(s))) {
-          removed.add(node)
-        }
-        return
-      }
-      if (!removed.has(node)) {
-        forEachChild(node, sweep)
-      }
-    }
-    sweep(program)
-  } while (changed)
+  sweepDead(program, tree, sweepable)
+  removeOrphanOverloads(program, tree)
 
   const output = new MagicString(code)
   render(program, code, output, tree)
   return {
     code: output.toString(),
-    map: output.generateMap({ source: id, includeContent: true, hires: 'boundary' }),
+    map: Object.assign(
+      output.generateMap({ source: path, includeContent: true, hires: 'boundary' }),
+      {
+        file: path,
+      },
+    ),
   }
 }
 
@@ -1289,7 +1514,18 @@ export function pickExports(
 export function toPickId(src: string, pick: Array<string>): string {
   const query = pick.map((p) => `pick=${p}`).join('&')
   const ext = extname(src).slice(1)
-  return PICKABLE_EXTENSIONS.has(ext) ? `${src}?${query}&lang.${ext}` : `${src}?${query}`
+  if (PICKABLE_EXTENSIONS.has(ext)) {
+    return `${src}?${query}&lang.${ext}`
+  }
+  if (!MARKDOWN_EXTENSIONS.has(ext.toLowerCase()) && !warnedExtensions.has(ext)) {
+    warnedExtensions.add(ext)
+    logger.warn(
+      `Route modules with the ".${ext}" extension (e.g. ${src}) cannot be narrowed with ?pick=: ` +
+        'they are imported whole, so unpicked exports (route config, HTTP handlers) and their ' +
+        `imports are not tree-shaken. Supported: ${[...PICKABLE_EXTENSIONS].join(', ')}.`,
+    )
+  }
+  return `${src}?${query}`
 }
 
 const PICK_CHUNK_NAME_RE = /\.[cm]?[jt]sx?\?pick=[^?]*(?:&lang(?:\.[cm]?[jt]sx?)?)?$/
@@ -1304,7 +1540,7 @@ export function sanitizeChunkFileName(name: string): string {
   return driveLetter + stripped.slice(driveLetter.length).replaceAll(INVALID_CHAR_RE, '_')
 }
 
-const REG_TREE_SHAKE_PICK = /\.(?:js|jsx|ts|tsx)\?(?:.*&)?pick=/
+const REG_TREE_SHAKE_PICK = /\.(?:[cm]?[jt]s|[jt]sx)\?(?:.*&)?pick=/
 
 export function treeShake(): Plugin {
   return {
