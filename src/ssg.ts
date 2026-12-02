@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { runPrerender } from 'prerender-crawler'
@@ -44,8 +44,10 @@ export interface SsgOptions extends Omit<PrerenderOptions, 'pages' | 'autoSubfol
    */
   concurrency?: number
   /**
-   * Custom server entry for non-start-mode setups. Must export a
-   * `(request: Request) => Promise<Response | string>` handler.
+   * Custom server entry for non-start-mode setups: a built JavaScript module
+   * (loaded with Node's native `import()`, so not `.ts`/`.tsx`), resolved
+   * against the Vite root. It must export `handleRequest(request)` or a
+   * default `{ fetch(request) }`, returning `Response | string`.
    */
   serverEntry?: string
   /**
@@ -63,25 +65,29 @@ function assertRoutePath(route: string): void {
   }
 }
 
-/** `/` → `index.html`, `/x` → `x.html`, `/x/` → `x/index.html`. */
-export function getPrerenderAssetFileName(route: string): string {
-  assertRoutePath(route)
-  if (route === '/') {
-    return 'index.html'
-  }
-  if (route.endsWith('/')) {
-    return `${route.slice(1)}index.html`
-  }
-  return `${route.slice(1)}.html`
-}
-
 export function normalizeRoutePath(route: string): string {
   assertRoutePath(route)
   return route.length > 1 ? route.replace(/\/+$/, '') || '/' : route
 }
 
-async function resolveHandler(options: SsgOptions, outDir: string): Promise<RequestHandler> {
-  const entry = options.serverEntry ?? join(dirname(outDir), 'server/server.js')
+/**
+ * The file a prerendered route is written to. Routes are normalized before
+ * prerendering, so `/x` and `/x/` both map to `x.html`; `/` maps to
+ * `index.html`.
+ */
+export function getPrerenderAssetFileName(route: string): string {
+  const normalized = normalizeRoutePath(route)
+  return normalized === '/' ? 'index.html' : `${normalized.slice(1)}.html`
+}
+
+async function resolveHandler(
+  options: SsgOptions,
+  root: string,
+  outDir: string,
+): Promise<RequestHandler> {
+  const entry = options.serverEntry
+    ? resolve(root, options.serverEntry)
+    : join(dirname(outDir), 'server/server.js')
   const specifier = `${pathToFileURL(entry).href}?t=${Date.now()}`
   const mod = (await import(/* @vite-ignore */ specifier)) as {
     handleRequest?: RequestHandler
@@ -108,17 +114,47 @@ interface PreviewResponse {
   end: (body?: string) => void
 }
 
+/**
+ * Maps a request URL to its prerendered file inside `outDir`, or `undefined`
+ * when the URL is malformed, outside `base`, or escapes `outDir`.
+ */
+export function resolvePrerenderedFile(
+  outDir: string,
+  url: string | undefined,
+  base = '/',
+): string | undefined {
+  let pathname: string
+  try {
+    pathname = decodeURIComponent(new URL(url ?? '/', 'http://localhost').pathname)
+  } catch {
+    return undefined
+  }
+  if (base !== '/') {
+    const prefix = base.endsWith('/') ? base.slice(0, -1) : base
+    if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) {
+      return undefined
+    }
+    pathname = pathname.slice(prefix.length) || '/'
+  }
+  const root = resolve(outDir)
+  const file = resolve(root, getPrerenderAssetFileName(pathname))
+  return file.startsWith(`${root}${sep}`) ? file : undefined
+}
+
 /** Preview fallback: serves prerendered pages and `404.html` for misses. */
 export function createPreviewFallbackMiddleware(
   outDir: string,
+  base = '/',
 ): (req: PreviewRequest, res: PreviewResponse, next: () => void) => Promise<void> {
   return async (req, res, next) => {
     const acceptsHtml = String(req.headers.accept ?? '').includes('text/html')
     if (!acceptsHtml) {
       return next()
     }
-    const route = req.url?.split('?')[0] || '/'
-    const file = join(outDir, getPrerenderAssetFileName(route))
+    const file = resolvePrerenderedFile(outDir, req.url, base)
+    if (file === undefined) {
+      return next()
+    }
     try {
       const html = await readFile(file, 'utf8')
       res.setHeader('content-type', 'text/html')
@@ -150,6 +186,7 @@ export function createSsgPlugin(
   const enable = options ? (options.enable ?? true) : false
   let root = ''
   let outDir = ''
+  let base = '/'
   let hasSsrEnv = false
   return {
     name: 'solid-file-router:ssg',
@@ -164,6 +201,8 @@ export function createSsgPlugin(
     },
     configResolved(config) {
       root = config.root
+      // Relative (`./`) and absolute-URL bases do not prefix preview paths.
+      base = config.base?.startsWith('/') ? config.base : '/'
       outDir = resolve(root, (options && options.outDir) || 'dist/client')
       hasSsrEnv = 'ssr' in (config.environments ?? {})
     },
@@ -186,7 +225,7 @@ export function createSsgPlugin(
       if (!routes.some((route) => route.endsWith('/404'))) {
         routes.push('/404')
       }
-      const handler = await resolveHandler(options, outDir)
+      const handler = await resolveHandler(options, root, outDir)
       const {
         enable: _enable,
         routes: _routes,
@@ -225,7 +264,7 @@ export function createSsgPlugin(
       // Register pre-internal so the fallback wins over vite's own SPA
       // fallback — an SSG preview must serve prerendered files and real 404s.
       server.middlewares.use(
-        createPreviewFallbackMiddleware(outDir) as unknown as Connect.NextHandleFunction,
+        createPreviewFallbackMiddleware(outDir, base) as unknown as Connect.NextHandleFunction,
       )
     },
   }

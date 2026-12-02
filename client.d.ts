@@ -21,9 +21,18 @@ declare module 'virtual:routes' {
     id: string
     children?: readonly FileRouteTreeEntry[]
   }
-  const routes: readonly FileRouteEntry[]
+  /**
+   * Literal manifest types, filled in by the generated route declarations
+   * (`output`, default `src/routes.d.ts`). Empty until the file is generated,
+   * in which case the manifest falls back to the generic entry arrays.
+   */
+  export interface FileRoutesRegister {}
+  type RegisteredRoutes<K extends string, Fallback> = FileRoutesRegister extends Record<K, infer T>
+    ? T
+    : Fallback
+  const routes: RegisteredRoutes<'routes', readonly FileRouteEntry[]>
   export default routes
-  export const pageRoutes: readonly FileRouteTreeEntry[]
+  export const pageRoutes: RegisteredRoutes<'pageRoutes', readonly FileRouteTreeEntry[]>
 }
 
 declare module '*.mdx' {

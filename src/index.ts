@@ -1,10 +1,13 @@
 import { createRouter } from '@solidjs/router'
+import type { RoutePaths } from '@solidjs/router'
 import { fileRoutes } from '@solidjs/router/fs'
+import type { FileRoutesFrom } from '@solidjs/router/fs'
 import { getRequestEvent } from '@solidjs/web'
 import type { ResponseStub } from '@solidjs/web'
 import { announcePages } from 'prerender-crawler/announce'
 import { createComponent, createContext, useContext } from 'solid-js'
 import manifest, { pageRoutes } from 'virtual:routes'
+import type { FileRouteTreeEntry } from 'virtual:routes'
 
 import { adaptFileRoutes, collectRouteMeta, staticPathsOf } from './route'
 import type { RouteEntry, RouteInfo, RouteMetaCollection, RouteMetadata } from './route'
@@ -27,12 +30,23 @@ export { announcePages } from 'prerender-crawler/announce'
 
 export interface FileRouterOptions {
   /** Manifest tree injection point — defaults to the `virtual:routes` module. */
-  routes?: typeof pageRoutes
+  routes?: ReadonlyArray<FileRouteTreeEntry>
   /** Extra `createRouter` config (`base`, `preloadLinks`, ...) passed through. */
   router?: Parameters<typeof createRouter>[0]
 }
 
-export interface FileRouter extends ReturnType<typeof createRouter> {
+/**
+ * The typed `paths` proxy for the generated manifest. Falls back to `any`
+ * until the route declarations (`output`) are generated.
+ */
+export type FileRoutePaths = RoutePaths<FileRoutesFrom<typeof pageRoutes>>
+
+export interface FileRouter extends Omit<ReturnType<typeof createRouter>, 'paths'> {
+  (
+    props: Parameters<ReturnType<typeof createRouter>>[0],
+  ): ReturnType<ReturnType<typeof createRouter>>
+  /** Typed path builders derived from the route manifest. */
+  readonly paths: FileRoutePaths
   /** The adapted route-definition tree passed to `createRouter`. */
   fileRoutes: Array<RouteEntry>
   /** Collected route `info` keyed by group-stripped path. */
@@ -49,7 +63,9 @@ let activeRouteData: RouteMetaCollection | undefined
 let defaultRouteData: RouteMetaCollection | undefined
 
 function getDefaultRouteData(): RouteMetaCollection {
-  return (defaultRouteData ??= collectRouteMeta(fileRoutes(pageRoutes) as Array<RouteEntry>))
+  return (defaultRouteData ??= collectRouteMeta(
+    fileRoutes(pageRoutes) as ReadonlyArray<RouteEntry>,
+  ))
 }
 
 /**
@@ -87,7 +103,7 @@ export function useRouteMetadata(): Readonly<Record<string, RouteMetadata>> {
 /** Creates the application router instance from the generated route manifest. */
 export function createFileRouter(options?: FileRouterOptions): FileRouter {
   const entries = options?.routes ?? pageRoutes
-  const adapted = adaptFileRoutes(fileRoutes(entries) as Array<RouteEntry>)
+  const adapted = adaptFileRoutes(fileRoutes(entries) as ReadonlyArray<RouteEntry>)
   const routeData: RouteMetaCollection = {
     routeInfo: adapted.routeInfo,
     routeMetadata: adapted.routeMetadata,
@@ -101,11 +117,15 @@ export function createFileRouter(options?: FileRouterOptions): FileRouter {
         return createComponent(BaseRouter, props)
       },
     })) as typeof BaseRouter
-  return Object.assign(Router, BaseRouter, {
+  Object.assign(Router, BaseRouter, {
     fileRoutes: adapted.routes,
     routeInfo: adapted.routeInfo,
     routeMetadata: adapted.routeMetadata,
-  }) as FileRouter
+  })
+  // `paths` is a lazy, non-enumerable getter on the base instance, which
+  // `Object.assign` skips — forward it explicitly.
+  Object.defineProperty(Router, 'paths', { get: () => BaseRouter.paths })
+  return Router as unknown as FileRouter
 }
 
 let staticPages: Array<string> | undefined

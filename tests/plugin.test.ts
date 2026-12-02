@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { defineMdastPlugin } from 'satteri'
+import { parseSync } from 'vite'
 import type { Plugin } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -167,8 +168,40 @@ describe('compositeFileSystemRouter and multi-dir pagesDir', () => {
       // _app and index are eager (require), about is lazy (import)
       expect(loaded).toContain('"require":() => (routeModule0)')
       expect(loaded).toContain('"require":() => (routeModule1)')
-      expect(loaded).toContain("import('")
+      expect(loaded).toContain('import("')
       expect(loaded).toContain('about.mdx')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps $ sequences in inlined MDX route configs and quotes module specifiers', async () => {
+    const root = await createTempDir()
+    try {
+      const pagesDir = join(root, 'src/pages')
+      await mkdir(pagesDir, { recursive: true })
+      await writeFile(
+        join(pagesDir, 'pricing.mdx'),
+        '---\ninfo:\n  title: "Costs $$5, $& and $\' more"\n---\n\n# Pricing\n',
+      )
+      await writeFile(join(pagesDir, "it's.tsx"), 'export default function Page() { return null }')
+
+      const plugins = flattenPlugins(fileRouter({ pagesDir: 'src/pages', mdx: true }))
+      const rootPlugin = plugins.find((p) => p.name === 'solid-file-router:root')!
+      ;(rootPlugin.config as (c: { root: string }) => void)({ root })
+      const routesPlugin = plugins.find((p) => p.name === 'solid-file-router:routes')!
+      const loadHook = routesPlugin.load as {
+        handler: (this: unknown, id: string) => Promise<string | undefined>
+      }
+      const loaded = (await loadHook.handler.call(
+        { environment: { name: 'client', mode: 'build', config: { root, consumer: 'client' } } },
+        VID_EXTRACT,
+      ))!
+
+      expect(loaded).toContain("Costs $$5, $& and $' more")
+      expect(loaded).not.toContain('__SFR_')
+      expect(loaded).toContain("it's.tsx")
+      expect(parseSync('routes.js', loaded).errors).toEqual([])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

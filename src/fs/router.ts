@@ -23,6 +23,14 @@ export function cleanPath(src: string, config: FileSystemRouterConfig): string {
   return dot !== -1 && config.extensions.includes(sub.slice(dot + 1)) ? sub.slice(0, dot) : sub
 }
 
+function warnDuplicateRoute(path: string, owners: ReadonlySet<string>): void {
+  const files = [...owners].sort()
+  console.warn(
+    `[solid-file-router] Route "${path}" is defined by multiple files; using ${files[0]}. ` +
+      `Ignored: ${files.slice(1).join(', ')}`,
+  )
+}
+
 /**
  * Scans a directory into a flat, neutral route manifest and keeps it up to date
  * as files are added, changed, and removed.
@@ -34,6 +42,8 @@ export class BaseFileSystemRouter extends EventTarget {
   private sources = new Map<string, string>()
   config: FileSystemRouterConfig
   private routePaths = new Map<string, string>()
+  /** Every source file mapping to a manifest path; the active one is in `sources`. */
+  private owners = new Map<string, Set<string>>()
   private buildRoutesPromise?: Promise<Array<RouteManifestEntry>>
   private matcher?: (src: string) => boolean
 
@@ -118,9 +128,24 @@ export class BaseFileSystemRouter extends EventTarget {
       if (this.routePaths.get(normalized) !== route.path) {
         this.removeRoute(normalized)
       }
+      this.routePaths.set(normalized, route.path)
+      const owners = this.owners.get(route.path) ?? new Set<string>()
+      const isNewOwner = !owners.has(normalized)
+      owners.add(normalized)
+      this.owners.set(route.path, owners)
+      const active = this.sources.get(route.path)
+      if (active !== undefined && active !== normalized) {
+        if (isNewOwner) {
+          warnDuplicateRoute(route.path, owners)
+        }
+        // The lexicographically smallest file wins, independent of event order.
+        if (active < normalized) {
+          return
+        }
+        this.sources.set(route.path, normalized)
+      }
       const previous = this.routes.find((r) => r.path === route.path)
       const updated = this._addRoute(route, normalized)
-      this.routePaths.set(normalized, route.path)
       // Skip the reload when rescanning produced an identical entry — edits
       // that don't touch exports leave the manifest (and generated code)
       // byte-for-byte the same.
@@ -152,6 +177,15 @@ export class BaseFileSystemRouter extends EventTarget {
       return
     }
     this.routePaths.delete(normalized)
+    const owners = this.owners.get(path)
+    owners?.delete(normalized)
+    if (!owners?.size) {
+      this.owners.delete(path)
+    }
+    // A shadowed duplicate never reached the manifest.
+    if (this.sources.get(path) !== normalized) {
+      return
+    }
     const idx = this.routes.findIndex((r) => r.path === path)
     if (idx === -1) {
       return
@@ -159,6 +193,13 @@ export class BaseFileSystemRouter extends EventTarget {
     this.routes.splice(idx, 1)
     this.sources.delete(path)
     this.reload(path, 'remove')
+    // Promote the next file that maps to the same path.
+    const [next] = [...(owners ?? [])].sort()
+    if (next !== undefined) {
+      owners?.delete(next)
+      this.routePaths.delete(next)
+      void this.updateRoute(next)
+    }
   }
 
   on(type: string, cb: (evt: RouterEvent) => void): () => void {

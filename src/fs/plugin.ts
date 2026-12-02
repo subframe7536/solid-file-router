@@ -95,10 +95,10 @@ function jsCode(): {
         ([source, names]) =>
           `import { ${Object.entries(names)
             .map(([name, alias]) => `${name} as ${alias}`)
-            .join(', ')} } from '${source}';`,
+            .join(', ')} } from ${JSON.stringify(source)};`,
       ),
       ...[...namespaceImports.entries()].map(
-        ([source, alias]) => `import * as ${alias} from '${source}';`,
+        ([source, alias]) => `import * as ${alias} from ${JSON.stringify(source)};`,
       ),
     ].join('\n')
   }
@@ -215,7 +215,7 @@ export function fileRoutes(options: FileRoutesOptions = {}): Array<PluginOption>
       config() {
         return {
           build: {
-            rollupOptions: {
+            rolldownOptions: {
               output: {
                 sanitizeFileName: sanitizeChunkFileName,
               },
@@ -274,7 +274,7 @@ export function fileRoutes(options: FileRoutesOptions = {}): Array<PluginOption>
         if (!input.length) {
           return
         }
-        return { build: { rollupOptions: { input } } }
+        return { build: { rolldownOptions: { input } } }
       },
       resolveId: {
         filter: { id: resolveIdFilter },
@@ -341,8 +341,15 @@ export function fileRoutes(options: FileRoutesOptions = {}): Array<PluginOption>
             }
           }
 
-          const inlinePlaceholders = new Map<string, string>()
-          let inlineCount = 0
+          // Code fragments (getters, dynamic imports, inlined route configs) are
+          // swapped in for JSON string placeholders after serialization; the
+          // replacer function keeps `$` sequences in the code literal.
+          const codePlaceholders = new Map<string, string>()
+          const asCode = (code: string): string => {
+            const placeholder = `__SFR_CODE_${codePlaceholders.size}__`
+            codePlaceholders.set(placeholder, code)
+            return placeholder
+          }
 
           const serializeEntry = (entry: RouteManifestEntry): string => {
             const serialized = JSON.stringify(entry, (key, value) => {
@@ -353,46 +360,35 @@ export function fileRoutes(options: FileRoutesOptions = {}): Array<PluginOption>
                 const ref = value as ModuleRef
                 const inlineCode = inlinedRefs.get(`${ref.src}\0${ref.pick.join(',')}`)
                 if (inlineCode !== undefined) {
-                  const placeholder = `__SFR_INLINE_${inlineCount++}__`
-                  inlinePlaceholders.set(placeholder, `() => (${inlineCode})`)
-                  return { require: placeholder }
+                  return { require: asCode(`() => (${inlineCode})`) }
                 }
                 const buildId = toModuleId(entry, ref, serverConsumer)
-                const refs: Record<string, string> = {}
-                for (const pick of ref.pick) {
-                  refs[pick] = js.addNamedImport(pick, buildId)
-                }
-                return {
-                  require: `_$() => ({ ${Object.entries(refs)
-                    .map(([pick, namedImport]) => `'${pick}': ${namedImport}`)
-                    .join(', ')} })$_`,
-                }
+                const refs = ref.pick.map(
+                  (pick) => `${JSON.stringify(pick)}: ${js.addNamedImport(pick, buildId)}`,
+                )
+                return { require: asCode(`() => ({ ${refs.join(', ')} })`) }
               } else if (key.startsWith('$')) {
                 const buildId = toModuleId(entry, value, serverConsumer)
                 const src = normalizePath(relative(envRoot, buildId))
                 if (!codeSplitting || value.eager) {
                   return {
                     src,
-                    require: `_$() => (${js.addNamespaceImport(buildId)})$_`,
+                    require: asCode(`() => (${js.addNamespaceImport(buildId)})`),
                   }
                 }
+                const load = `() => import(${JSON.stringify(buildId)})`
                 return {
                   src,
-                  build: isBuild ? `_$() => import('${buildId}')$_` : undefined,
-                  import: `_$() => import('${buildId}')$_`,
+                  build: isBuild ? asCode(load) : undefined,
+                  import: asCode(load),
                 }
               }
               return value
             })
-              .replaceAll('"_$(', '(')
-              .replaceAll(')$_"', ')')
-
-            let result = serialized
-            for (const [placeholder, code] of inlinePlaceholders) {
-              result = result.replace(JSON.stringify(placeholder), code)
-            }
-            inlinePlaceholders.clear()
-            return result
+            return serialized.replaceAll(
+              /"(__SFR_CODE_\d+__)"/g,
+              (match, placeholder: string) => codePlaceholders.get(placeholder) ?? match,
+            )
           }
 
           const bindings = routes.map(

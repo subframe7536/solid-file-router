@@ -20,7 +20,8 @@ jobs:
         with:
           runtime: node@24
           cache: true
-      - run: pnpm publish --provenance --no-git-checks
+      # Pre-release tags (v1.1.0-beta.1) publish under `next` so `latest` stays stable.
+      - run: pnpm publish --provenance --no-git-checks --tag ${{ contains(github.ref_name, '-') && 'next' || 'latest' }}
       - run: pnpm dlx changelogithub
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
