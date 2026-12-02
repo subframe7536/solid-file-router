@@ -413,6 +413,11 @@ async function getSatteri(): Promise<typeof import('satteri')> {
   }
 }
 
+function getExplicitHeadingId(node: unknown): string | undefined {
+  const id = (node as { data?: { hProperties?: { id?: unknown } } }).data?.hProperties?.id
+  return typeof id === 'string' && id ? id : undefined
+}
+
 async function extractMdxHeadings(
   source: string,
   features: MdxCompileOptions['features'],
@@ -428,7 +433,11 @@ async function extractMdxHeadings(
     const plugin: MdastPluginInstance = {
       heading(node, ctx) {
         const text = ctx.textContent(node).trim()
-        const slug = nextSlug(text)
+        // Mirror the full-compile hast plugin: an explicit id (e.g. Satteri's
+        // `# Title {#id}` attributes) wins, but the slugger always advances
+        // so duplicate counters agree between both paths.
+        const generatedSlug = nextSlug(text)
+        const slug = getExplicitHeadingId(node) ?? generatedSlug
         if (node.depth >= config.minDepth && node.depth <= config.maxDepth && text) {
           headings.push({ depth: node.depth, text, slug })
         }
@@ -480,7 +489,11 @@ async function compileMdxDocument<TData>(
               typeof node.properties?.id === 'string' && node.properties.id
                 ? node.properties.id
                 : undefined
-            const slug = existingId ?? nextSlug(text)
+            // Always advance the slugger so duplicate counters stay in step
+            // with `extractMdxHeadings` (route-only extraction cannot see ids
+            // set by plugins and slugs every heading).
+            const generatedSlug = nextSlug(text)
+            const slug = existingId ?? generatedSlug
             if (depth >= headingsConfig.minDepth && depth <= headingsConfig.maxDepth && text) {
               collectedHeadings.push({ depth, text, slug })
             }
@@ -594,13 +607,16 @@ export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxMod
   let moduleCode = document.code
   let component = document.component
   if (extension?.mdxContent?.trim()) {
-    const contentName = getUniqueName(`${moduleCode}\n${extension.mdxContent}`, '__sfr_mdx_content')
+    // Generated identifiers must not collide with anything in the final module:
+    // compiled MDX, the `mdxContent` expression, or the extra imports.
+    const reservedSource = [moduleCode, extension.mdxContent, ...extraImports].join('\n')
+    const contentName = getUniqueName(reservedSource, '__sfr_mdx_content')
     const usesComponents = /\bcomponents\b/.test(extension.mdxContent)
     const providerImports: Array<string> = []
     const bodyLines: Array<string> = []
     if (usesComponents) {
       if (providerImportSource) {
-        const runtimeName = getUniqueName(moduleCode, '__sfr_mdx_components')
+        const runtimeName = getUniqueName(reservedSource, '__sfr_mdx_components')
         providerImports.push(
           `import { useMDXComponents as ${runtimeName} } from ${JSON.stringify(providerImportSource)}`,
         )
@@ -627,10 +643,10 @@ export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxMod
   const code = [
     moduleCode,
     '',
-    `export const route = ${serializeJavaScriptValue(routeConfig)}`,
+    `export const route = ${serializeJavaScriptValue(routeConfig, 'route')}`,
     REG_FRONTMATTER_EXPORT.test(moduleCode)
       ? ''
-      : `export const frontmatter = ${serializeJavaScriptValue(frontmatter)}`,
+      : `export const frontmatter = ${serializeJavaScriptValue(frontmatter, 'frontmatter')}`,
     `export default ${component}`,
     '',
   ].join('\n')
@@ -679,8 +695,8 @@ export function renderMdxRouteModule(
 ): MdxModuleResult {
   const { frontmatter, routeConfig, data = {} } = compiled
   const code = [
-    `export const route = ${serializeJavaScriptValue(routeConfig)}`,
-    `export const frontmatter = ${serializeJavaScriptValue(frontmatter)}`,
+    `export const route = ${serializeJavaScriptValue(routeConfig, 'route')}`,
+    `export const frontmatter = ${serializeJavaScriptValue(frontmatter, 'frontmatter')}`,
     '',
   ].join('\n')
   return { code, frontmatter, routeConfig, data }

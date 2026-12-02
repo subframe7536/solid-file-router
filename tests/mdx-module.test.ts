@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { defineMdastPlugin } from 'satteri'
 import { describe, expect, it, vi } from 'vitest'
 
-import { createMdxPlugin } from '../src/mdx/plugin'
+import { createMdxIntegration, createMdxPlugin, isCompilableMarkdownId } from '../src/mdx/plugin'
 import { compileMdx, compileMdxRouteModule } from '../src/mdx/router'
 import { resolveMdxComponents } from '../src/mdx/runtime'
 
@@ -33,6 +33,44 @@ title: Headings Guide
 
 ###### Deep Heading
 `
+
+type TransformHook = { handler: (code: string, id: string) => Promise<string | undefined> }
+
+interface FakeServer {
+  server: unknown
+  emit: (event: string, file: string) => void
+  invalidateModule: ReturnType<typeof vi.fn<(mod: { id: string }) => void>>
+  reloadModule: ReturnType<typeof vi.fn<(mod: { id: string }) => Promise<void>>>
+}
+
+function createFakeServer(moduleIds: ReadonlyArray<string>): FakeServer {
+  const listeners = new Map<string, Array<(file: string) => void>>()
+  const invalidateModule = vi.fn<(mod: { id: string }) => void>()
+  const reloadModule = vi.fn<(mod: { id: string }) => Promise<void>>(async () => {})
+  const server = {
+    watcher: {
+      on(event: string, listener: (file: string) => void) {
+        listeners.set(event, [...(listeners.get(event) ?? []), listener])
+      },
+    },
+    environments: {
+      client: {
+        name: 'client',
+        moduleGraph: {
+          idToModuleMap: new Map(moduleIds.map((id) => [id, { id }])),
+          invalidateModule,
+        },
+        reloadModule,
+      },
+    },
+  }
+  const emit = (event: string, file: string): void => {
+    for (const listener of listeners.get(event) ?? []) {
+      listener(file)
+    }
+  }
+  return { server, emit, invalidateModule, reloadModule }
+}
 
 describe('compileMdx', () => {
   it('emits route/frontmatter exports and a default component without provider import by default', async () => {
@@ -144,6 +182,50 @@ describe('compileMdx', () => {
     expect(code).toContain('id: "usage-2"')
   })
 
+  it('keeps heading slugs identical between route-only extraction and full compile with explicit ids', async () => {
+    const explicitSource = '# Usage {#custom}\n\n## Usage\n\n## Usage\n'
+    const options = { features: { attributes: true }, headings: true } as const
+    let loadHeadings: unknown
+    let routeHeadings: unknown
+    const { code } = await compileMdx(explicitSource, '/tmp/explicit.mdx', {
+      ...options,
+      extendLoad(doc) {
+        loadHeadings = doc.headings
+        return undefined
+      },
+    })
+    await compileMdxRouteModule(explicitSource, '/tmp/explicit.mdx', {
+      ...options,
+      extendRoute(doc) {
+        routeHeadings = doc.headings
+        return undefined
+      },
+    })
+
+    const expected = [
+      { depth: 1, text: 'Usage', slug: 'custom' },
+      { depth: 2, text: 'Usage', slug: 'usage-2' },
+      { depth: 2, text: 'Usage', slug: 'usage-3' },
+    ]
+    expect(loadHeadings).toEqual(expected)
+    expect(routeHeadings).toEqual(expected)
+    expect(code.match(/id: "[^"]+"/g)).toEqual(['id: "custom"', 'id: "usage-2"', 'id: "usage-3"'])
+  })
+
+  it('picks generated identifiers that do not collide with extendLoad imports', async () => {
+    const { code } = await compileMdx(source, '/tmp/post.mdx', {
+      components: '/app/src/mdx-components.tsx',
+      extendLoad: () => ({
+        imports: ["import { __sfr_mdx_components, __sfr_mdx_content } from './taken'"],
+        mdxContent: '<MDXContent {...props} components={components} />',
+      }),
+    })
+    expect(code).toContain('useMDXComponents as __sfr_mdx_components_1 }')
+    expect(code).toContain('const components = __sfr_mdx_components_1()')
+    expect(code).toContain('const __sfr_mdx_content_1 = (props) =>')
+    expect(code).toContain('export default __sfr_mdx_content_1')
+  })
+
   it('wires mdx.components as static providerImportSource for both MDX and extendLoad', async () => {
     const { code } = await compileMdx(source, '/tmp/post.mdx', {
       components: '/app/src/mdx-components.tsx',
@@ -238,5 +320,116 @@ describe('compileMdxRouteModule', () => {
       { depth: 2, text: 'Usage', slug: 'usage-2' },
     ])
     expect(routeConfig.info).toEqual({ sections: routeHeadings })
+  })
+})
+
+describe('createMdxPlugin module filtering', () => {
+  it.each([
+    ['/app/post.mdx', true],
+    ['/app/README.MD', true],
+    ['/app/post.mdx?pick=default&pick=%24css', true],
+    ['/app/post.md?t=1700000000000', true],
+    ['/app/post.md?import&v=abc123', true],
+    ['/app/post.mdx?pick=route&lang.tsx', true],
+    ['/app/README.md?raw', false],
+    ['/app/README.md?url', false],
+    ['/app/README.md?inline', false],
+    ['/app/README.md?worker', false],
+    ['/app/README.md?pick=default&raw', false],
+    ['/app/post.mdx.ts', false],
+  ])('isCompilableMarkdownId(%s) is %s', (id, expected) => {
+    expect(isCompilableMarkdownId(id)).toBe(expected)
+  })
+
+  it('leaves ?raw and ?url markdown imports to other loaders', async () => {
+    const plugin = createMdxPlugin({})
+    const transform = plugin.transform as TransformHook
+    const rawModule = 'export default "# Readme"'
+    await expect(transform.handler(rawModule, '/app/README.md?raw')).resolves.toBeUndefined()
+    await expect(
+      transform.handler('export default "/README.md"', '/app/README.md?url'),
+    ).resolves.toBeUndefined()
+    await expect(transform.handler(source, '/app/post.mdx?pick=default')).resolves.toContain(
+      'export default',
+    )
+  })
+})
+
+describe('createMdxPlugin components module resolution', () => {
+  it('re-resolves an explicit mdx.components path created after startup', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'sfr-mdx-explicit-'))
+    try {
+      const plugin = createMdxPlugin({ components: 'src/custom-mdx.tsx' })
+      ;(plugin.configResolved as (config: { root: string }) => void)({ root: tempRoot })
+      const mdxId = join(tempRoot, 'src', 'pages', 'post.mdx').replaceAll('\\', '/')
+      const fake = createFakeServer([mdxId, '/app/README.md?raw'])
+      ;(plugin.configureServer as (server: unknown) => void)(fake.server)
+      const transform = plugin.transform as TransformHook
+
+      // Missing file: the specifier is passed through unresolved.
+      expect(await transform.handler(source, mdxId)).toContain('"src/custom-mdx.tsx"')
+
+      const componentsFile = join(tempRoot, 'src', 'custom-mdx.tsx')
+      await mkdir(join(tempRoot, 'src'), { recursive: true })
+      await writeFile(componentsFile, 'export function useMDXComponents(c = {}) { return c }\n')
+
+      // Existence checks are cached until the watcher reports the new file.
+      const otherId = join(tempRoot, 'src', 'pages', 'other.mdx')
+      expect(await transform.handler(source, otherId)).toContain('"src/custom-mdx.tsx"')
+
+      fake.emit('add', componentsFile)
+      expect(fake.invalidateModule).toHaveBeenCalledTimes(1)
+      expect(fake.invalidateModule).toHaveBeenCalledWith({ id: mdxId })
+      expect(fake.reloadModule).toHaveBeenCalledWith({ id: mdxId })
+      expect(await transform.handler(source, mdxId)).toContain(
+        JSON.stringify(componentsFile.replaceAll('\\', '/')),
+      )
+
+      fake.emit('add', join(tempRoot, 'src', 'unrelated.tsx'))
+      expect(fake.invalidateModule).toHaveBeenCalledTimes(1)
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('drops an auto-discovered components module when it is unlinked', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'sfr-mdx-unlink-'))
+    try {
+      await mkdir(join(tempRoot, 'src'), { recursive: true })
+      const componentsFile = join(tempRoot, 'src', 'mdx-components.tsx')
+      await writeFile(componentsFile, 'export function useMDXComponents(c = {}) { return c }\n')
+      const plugin = createMdxPlugin({})
+      ;(plugin.configResolved as (config: { root: string }) => void)({ root: tempRoot })
+      const fake = createFakeServer([])
+      ;(plugin.configureServer as (server: unknown) => void)(fake.server)
+      const transform = plugin.transform as TransformHook
+      const mdxId = join(tempRoot, 'post.mdx')
+
+      expect(await transform.handler(source, mdxId)).toContain('mdx-components.tsx')
+      await rm(componentsFile)
+      fake.emit('unlink', componentsFile)
+      expect(await transform.handler(source, mdxId)).not.toContain('mdx-components')
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('createMdxIntegration inline routes', () => {
+  it('reports unserializable route data with the source file', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'sfr-mdx-inline-'))
+    try {
+      const file = join(tempRoot, 'post.mdx').replaceAll('\\', '/')
+      await writeFile(file, '---\ninfo:\n  size: .inf\n---\n# Post\n')
+      const { resolveInlineRoute } = createMdxIntegration({})
+      await expect(
+        resolveInlineRoute({ src: `virtual:sfr-mdx-route:${file}`, pick: ['route'] }),
+      ).rejects.toThrow(`Cannot serialize route.info.size: non-finite number Infinity`)
+      await expect(
+        resolveInlineRoute({ src: `virtual:sfr-mdx-route:${file}`, pick: ['route'] }),
+      ).rejects.toThrow(`(in ${file})`)
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true })
+    }
   })
 })

@@ -13,6 +13,12 @@ export type MDXComponents = {
   wrapper?: MDXComponent<ParentProps>
 }
 
+/** Props accepted by a compiled MDX/Markdown default export. */
+export interface MDXContentProps {
+  /** Per-render component overrides, merged over the `mdx-components` module. */
+  components?: MDXComponents
+}
+
 const tagComponents = new Map<string, Component<Record<string, unknown>>>()
 
 function getTagComponent(tag: string): Component<Record<string, unknown>> {

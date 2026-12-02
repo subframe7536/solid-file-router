@@ -37,13 +37,14 @@ declare module 'virtual:routes' {
 
 declare module '*.mdx' {
   import type { Component } from 'solid-js'
+  import type { MDXContentProps, MdxRouteConfig } from 'solid-file-router/mdx'
 
-  export interface MDXContentProps {
-    components?: Record<string, Component<any>>
-  }
+  export type { MDXContentProps }
 
+  /** Parsed YAML frontmatter (all keys, including route keys). */
   export const frontmatter: Record<string, unknown>
-  export const route: Record<string, unknown>
+  /** Route config derived from frontmatter (`info`, `metadata`, `draft`, ...). */
+  export const route: MdxRouteConfig
 
   const MDXContent: Component<MDXContentProps>
   export default MDXContent
@@ -51,13 +52,14 @@ declare module '*.mdx' {
 
 declare module '*.md' {
   import type { Component } from 'solid-js'
+  import type { MDXContentProps, MdxRouteConfig } from 'solid-file-router/mdx'
 
-  export interface MDXContentProps {
-    components?: Record<string, Component<any>>
-  }
+  export type { MDXContentProps }
 
+  /** Parsed YAML frontmatter (all keys, including route keys). */
   export const frontmatter: Record<string, unknown>
-  export const route: Record<string, unknown>
+  /** Route config derived from frontmatter (`info`, `metadata`, `draft`, ...). */
+  export const route: MdxRouteConfig
 
   const MDXContent: Component<MDXContentProps>
   export default MDXContent

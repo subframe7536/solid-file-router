@@ -12,16 +12,22 @@ export interface MdxFrontmatterBlock {
   value: string
 }
 
-const REG_YAML_FRONTMATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)/
-const REG_TOML_FRONTMATTER = /^\+\+\+\r?\n(?:([\s\S]*?)\r?\n)?\+\+\+(?:\r?\n|$)/
+// Mirrors Satteri's frontmatter detection so route-only extraction and full
+// compilation agree: an optional leading BOM, an opening fence that may end
+// in spaces/tabs, a closing fence that may end in spaces only (YAML also
+// accepts the `...` document-end marker), and LF, CRLF or CR line endings.
+const REG_YAML_FRONTMATTER =
+  /^\uFEFF?---[ \t]*(?:\r\n?|\n)(?:([\s\S]*?)(?:\r\n?|\n))?(?:---|\.\.\.) *(?:\r\n?|\n|$)/
+const REG_TOML_FRONTMATTER =
+  /^\uFEFF?\+\+\+[ \t]*(?:\r\n?|\n)(?:([\s\S]*?)(?:\r\n?|\n))?\+\+\+ *(?:\r\n?|\n|$)/
 
 /** Extracts a leading YAML or TOML frontmatter block from raw Markdown/MDX source. */
 export function extractMdxFrontmatterBlock(source: string): MdxFrontmatterBlock | null {
-  const yamlMatch = source.match(REG_YAML_FRONTMATTER)
+  const yamlMatch = REG_YAML_FRONTMATTER.exec(source)
   if (yamlMatch) {
     return { kind: 'yaml', value: yamlMatch[1] ?? '' }
   }
-  const tomlMatch = source.match(REG_TOML_FRONTMATTER)
+  const tomlMatch = REG_TOML_FRONTMATTER.exec(source)
   if (tomlMatch) {
     return { kind: 'toml', value: tomlMatch[1] ?? '' }
   }
@@ -41,6 +47,8 @@ async function getYaml(): Promise<typeof import('yaml')> {
   try {
     return await (yamlPromise ??= import('yaml'))
   } catch (error) {
+    // Do not cache the failure: a later call retries after `yaml` is installed.
+    yamlPromise = undefined
     throw new Error(
       '[solid-file-router] YAML frontmatter requires the optional `yaml` package. Install it with `pnpm add -D yaml`.',
       { cause: error },
@@ -120,9 +128,12 @@ export async function parseMdxFrontmatter<T = unknown>(
     throw new Error('[solid-file-router] Only YAML frontmatter is supported for Markdown routes')
   }
 
+  // Resolve the optional peer outside the parse `try` so a missing `yaml`
+  // package surfaces its install hint instead of a generic parse failure.
+  const yaml = await getYaml()
   let data: unknown
   try {
-    data = (await getYaml()).parse(block.value)
+    data = yaml.parse(block.value)
   } catch (error) {
     throw new Error('[solid-file-router] Failed to parse YAML frontmatter', { cause: error })
   }
@@ -136,32 +147,83 @@ export async function parseMdxFrontmatter<T = unknown>(
   return { data, routeConfig: normalizeMdxRouteConfig<T>(data) }
 }
 
-export function serializeJavaScriptValue(value: unknown): string {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const proto: unknown = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function describeValue(value: unknown): string {
+  if (typeof value !== 'object' || value === null) {
+    return typeof value
+  }
+  const name = (value as { constructor?: { name?: unknown } }).constructor?.name
+  return typeof name === 'string' && name ? name : 'object'
+}
+
+function joinPath(path: string, key: string): string {
+  return /^[A-Za-z_$][\w$]*$/.test(key)
+    ? path
+      ? `${path}.${key}`
+      : key
+    : `${path}[${JSON.stringify(key)}]`
+}
+
+function unsupported(path: string, reason: string): TypeError {
+  return new TypeError(
+    `[solid-file-router] Cannot serialize ${path || 'value'}: ${reason}. MDX frontmatter and ` +
+      'route config may only contain plain objects, arrays, strings, finite numbers, ' +
+      'booleans, null, Date and RegExp values.',
+  )
+}
+
+function serializeValue(value: unknown, path: string): string {
   if (value === undefined) {
     return 'undefined'
   }
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  ) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return JSON.stringify(value)
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw unsupported(path, `non-finite number ${String(value)}`)
+    }
+    return Object.is(value, -0) ? '-0' : JSON.stringify(value)
   }
   if (value instanceof RegExp) {
     return `new RegExp(${JSON.stringify(value.source)}, ${JSON.stringify(value.flags)})`
   }
   if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      throw unsupported(path, 'invalid Date')
+    }
     return `new Date(${JSON.stringify(value.toISOString())})`
   }
   if (Array.isArray(value)) {
-    return `[${value.map(serializeJavaScriptValue).join(', ')}]`
+    return `[${Array.from(value, (item, index) => serializeValue(item, `${path}[${index}]`)).join(', ')}]`
   }
-  if (isRecord(value)) {
-    return `{ ${Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .map(([key, item]) => `${JSON.stringify(key)}: ${serializeJavaScriptValue(item)}`)
-      .join(', ')} }`
+  if (isPlainObject(value)) {
+    const fields: Array<string> = []
+    for (const [key, item] of Object.entries(value)) {
+      if (item === undefined) {
+        continue
+      }
+      // A literal `"__proto__": x` key sets the prototype instead of
+      // defining an own property; the computed form keeps it an own key.
+      const name = key === '__proto__' ? '["__proto__"]' : JSON.stringify(key)
+      fields.push(`${name}: ${serializeValue(item, joinPath(path, key))}`)
+    }
+    return `{ ${fields.join(', ')} }`
   }
-  throw new Error('[solid-file-router] YAML frontmatter contains an unsupported value')
+  throw unsupported(path, `unsupported ${describeValue(value)} value`)
+}
+
+/**
+ * Serializes frontmatter/route data into a JavaScript expression. `path`
+ * names the root value in error messages (e.g. `'frontmatter'`).
+ */
+export function serializeJavaScriptValue(value: unknown, path = ''): string {
+  return serializeValue(value, path)
 }

@@ -25,6 +25,14 @@ import type {
 } from './router'
 
 const REG_MARKDOWN_MODULE_ID = /\.(?:md|mdx)(?:\?.*)?$/i
+const REG_MARKDOWN_PATH = /\.(?:md|mdx)$/i
+/**
+ * Query keys that may accompany a markdown module this plugin should compile:
+ * export picking added by the route manifest (`pick`, `lang.*`) and Vite's
+ * own cache-busting/import markers. Anything else (`?raw`, `?url`,
+ * `?inline`, `?worker`, ...) belongs to another loader and is left alone.
+ */
+const COMPILABLE_QUERY_KEYS = new Set(['pick', 't', 'v', 'import'])
 const REG_MDX_ROUTE_VIRTUAL_ID = new RegExp(
   `^${VID_MDX_ROUTE.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`,
 )
@@ -44,12 +52,43 @@ function stripQuery(id: string): string {
   return id.split('?')[0] ?? id
 }
 
-function isMdxComponentsCandidate(filePath: string, root: string): boolean {
-  if (!root) {
+/** Whether a module id is a Markdown/MDX module this plugin should compile. */
+export function isCompilableMarkdownId(id: string): boolean {
+  const queryStart = id.indexOf('?')
+  const path = queryStart === -1 ? id : id.slice(0, queryStart)
+  if (!REG_MARKDOWN_PATH.test(path)) {
     return false
   }
-  const rel = normalizePath(relative(root, filePath))
-  return (MDX_COMPONENTS_CANDIDATES as ReadonlyArray<string>).includes(rel)
+  if (queryStart === -1) {
+    return true
+  }
+  for (const key of new URLSearchParams(id.slice(queryStart + 1)).keys()) {
+    if (!COMPILABLE_QUERY_KEYS.has(key) && !key.startsWith('lang.')) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Absolute files whose creation or removal changes which components module
+ * MDX compiles against: the explicit `mdx.components` path, or every
+ * auto-discovery candidate. Package specifiers and `providerImportSource`
+ * are never watched.
+ */
+function getComponentsWatchFiles(options: MdxOptions<unknown>, root: string): Set<string> {
+  const files = new Set<string>()
+  if (options.providerImportSource || !root) {
+    return files
+  }
+  if (options.components) {
+    files.add(normalizePath(resolve(root, options.components)))
+    return files
+  }
+  for (const rel of MDX_COMPONENTS_CANDIDATES) {
+    files.add(normalizePath(resolve(root, rel)))
+  }
+  return files
 }
 
 function resolveStaticComponentsSource(
@@ -124,12 +163,20 @@ export function createMdxIntegration<TData = unknown>(
     }
   }
 
+  // Components module resolution (up to eight `existsSync` probes) is cached
+  // and only recomputed when a watched candidate is added or removed.
+  let componentsSource: { value: string | undefined } | undefined
+
+  function getComponentsSource(): string | undefined {
+    componentsSource ??= {
+      value: resolveStaticComponentsSource(options as MdxOptions<unknown>, root),
+    }
+    return componentsSource.value
+  }
+
   function resolveCompileOptions(): MdxOptions<TData> {
     const mdxOptions = options as MdxOptions<TData>
-    const providerImportSource = resolveStaticComponentsSource(
-      mdxOptions as MdxOptions<unknown>,
-      root,
-    )
+    const providerImportSource = getComponentsSource()
     if (!providerImportSource || providerImportSource === mdxOptions.providerImportSource) {
       return mdxOptions
     }
@@ -215,10 +262,13 @@ export function createMdxIntegration<TData = unknown>(
         picked.frontmatter = extracted.frontmatter
       }
     }
-    return {
-      code: serializeJavaScriptValue(picked),
-      watchFile: sourcePath,
+    let code: string
+    try {
+      code = serializeJavaScriptValue(picked)
+    } catch (error) {
+      throw new Error(`${(error as Error).message} (in ${sourcePath})`, { cause: error })
     }
+    return { code, watchFile: sourcePath }
   }
 
   const plugin: Plugin = {
@@ -226,19 +276,22 @@ export function createMdxIntegration<TData = unknown>(
     apply: () => !!options,
     configResolved(config) {
       root = config.root
+      componentsSource = undefined
     },
     configureServer(server) {
       const invalidateMdxModules = (file: string): void => {
-        if (!options || options.providerImportSource || options.components) {
+        if (!options) {
           return
         }
-        if (!isMdxComponentsCandidate(file, root)) {
+        const watchFiles = getComponentsWatchFiles(options as MdxOptions<unknown>, root)
+        if (!watchFiles.has(normalizePath(file))) {
           return
         }
+        componentsSource = undefined
         cache.clear()
         for (const env of Object.values(server.environments)) {
           for (const mod of env.moduleGraph.idToModuleMap.values()) {
-            if (mod.id && REG_MARKDOWN_MODULE_ID.test(mod.id)) {
+            if (mod.id && isCompilableMarkdownId(mod.id)) {
               env.moduleGraph.invalidateModule(mod)
               if (env.name === 'client') {
                 void env.reloadModule(mod)
@@ -309,7 +362,7 @@ export function createMdxIntegration<TData = unknown>(
       order: 'pre',
       filter: { id: REG_MARKDOWN_MODULE_ID },
       async handler(code, fullId) {
-        if (!options) {
+        if (!options || !isCompilableMarkdownId(fullId)) {
           return
         }
         const sourcePath = stripQuery(fullId)
