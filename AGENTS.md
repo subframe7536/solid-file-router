@@ -33,14 +33,14 @@ pnpm release        # Build -> lint -> test -> bump version
 ### Running a Single Test
 
 ```bash
-# Run a specific test file
-pnpm test -- tests/extract.test.ts
+# Run a specific test file (pnpm test already runs vitest --run)
+pnpm test -- tests/convention.test.ts
 
 # Run tests matching a pattern
-pnpm test -t "extracts properties"
+pnpm test -t "duplicate route paths"
 
-# Run single test file (non-watch)
-pnpm test --run tests/extract.test.ts
+# Watch a single test file
+pnpm test:dev tests/tree-shake.test.ts
 ```
 
 ### Playground
@@ -68,7 +68,7 @@ pnpm play:preview   # Preview playground build
 
 ### Formatting
 
-- Formatter: `oxfmt` (config in `.oxfmtrc.json`)
+- Formatter: `oxfmt` (config in `oxfmt.config.ts`); linter: `oxlint` (`oxlint.config.ts`)
 - Tab or space: inferred from existing code (2-space indent)
 - Ignore file: `playground/src/routes.d.ts` (generated)
 
@@ -81,9 +81,9 @@ pnpm play:preview   # Preview playground build
 
 ### Naming Conventions
 
-- Internal virtual module IDs: uppercase with underscores (`ID_EXTRACT`, `VID_HELPER`)
+- Virtual module ID constants: `VID_` prefix, uppercase with underscores (`VID_EXTRACT`, `VID_MDX_ROUTE` in `src/const.ts`)
 - Private implementation: descriptive names, no underscore prefix convention
-- Regex constants: `REG_` prefix (e.g., `REG_LAYOUT`, `REG_GROUP`)
+- Regex constants: `REG_` prefix (e.g., `REG_GROUP`, `REG_PARAM`)
 - Test files: `*.test.ts` in `tests/` directory
 
 ### Functions & Variables
@@ -97,7 +97,9 @@ pnpm play:preview   # Preview playground build
 
 - Tests use `expect(...).rejects.toThrow(...)` pattern
 - Plugin errors use Vite's logger: `logger.info(...)` / `logger.warn(...)`
-- Extract module throws descriptive errors for invalid route definitions
+- Route module analysis (`analyzeRouteModule`) throws a `SyntaxError` naming the file for
+  unparsable route modules; MDX frontmatter serialization errors name the key path
+- Prefix thrown error messages with `[solid-file-router]`
 
 ### Solid.js Specific (src/** and playground/**)
 
@@ -111,12 +113,21 @@ pnpm play:preview   # Preview playground build
 
 ```
 src/
-  index.ts          # Public runtime entry (createFileRouter, defineRoute/definePage)
+  index.ts          # Public runtime entry (createFileRouter + typed paths, route-data
+                    #   readers, announceRoutes, defineRoute/definePage re-exports)
   plugin.ts         # Vite preset orchestration (fileRouter -> fileRoutes)
   const.ts          # Shared constants, Promisable, and logger
   convention.ts     # DefaultFileSystemRouter — filename table + ignore globs
   route.ts          # adaptFileRoutes + route config types + RouteMetadata/RouteInfo
   fs/               # In-house filesystem routing (tinyglobby, picomatch, radix3, Vite parseSync AST)
+    router.ts       #   BaseFileSystemRouter / CompositeFileSystemRouter: scan, duplicates, events
+    convention.ts   #   PageFileSystemRouter + route module analysis
+    plugin.ts       #   fileRoutes(): virtual:routes codegen, build inputs, type writer
+    types-gen.ts    #   generated routes.d.ts (augments FileRoutesRegister)
+    tree-shake.ts   #   ?pick= export picking and dead-code removal
+    tree.ts         #   buildRouteTree / stripRouteGroups
+    watcher.ts      #   dev-server file events -> manifest HMR
+    api.ts          #   ./api subpath: radix3 API route matcher + handler
   mdx/              # MDX runtime, Satteri compilation, and Vite plugin
   ssg.ts            # Prerender plugin over prerender-crawler + preview fallback
 ```
@@ -137,7 +148,10 @@ src/
 ### Virtual Modules
 
 - `virtual:routes` - route manifest module (fixed id);
-  exports default flat manifest + `pageRoutes` tree
+  exports default flat manifest + `pageRoutes` tree. Its types live in
+  `client.d.ts`; the generated `routes.d.ts` only augments `FileRoutesRegister`.
+- `virtual:sfr-mdx-route:<src>` - MDX route config module (normally inlined into
+  `virtual:routes`)
 
 ### Route adaptation
 
@@ -147,5 +161,6 @@ routes in production, and collects `routeInfo`/`routeMetadata`.
 
 ### Component Inheritance
 
-Loading and error components cascade `_app.tsx` -> `_layout.tsx` -> route file.
-Controlled per-route via `inherit` (`false` or `{ loading?, error? }`).
+Loading and error components cascade `_app.tsx` -> `_layout.tsx` -> route file;
+`metadata` cascades and merges the same way. Controlled per-route via `inherit`
+(`false` or `{ loading?, error?, metadata? }`).

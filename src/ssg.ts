@@ -19,7 +19,7 @@ export type PrerenderRoutesSource =
 /**
  * SSG configuration: the seed source and server entry are this package's own
  * options; every other field is passed through to the official
- * `prerender-crawler` engine (`crawlLinks`, `filter`, `retries`,
+ * `prerender-crawler` engine (`crawlLinks`, `hintHeader`, `retries`,
  * `integrations`, `emitPages`, ...). `autoSubfolderIndex` is fixed to keep the
  * flat `/x` → `x.html` naming convention the preview fallback serves.
  */

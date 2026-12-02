@@ -20,8 +20,9 @@ Generation).
 
 ## Features
 
-- File routes from `src/pages/**/*.{jsx,tsx,md,mdx}`, or several route trees via `pagesDir`
-- Generated path, parameter, and metadata types (`src/routes.d.ts`)
+- File routes from `src/pages/**/*.{js,jsx,ts,tsx}` (plus `md`/`mdx` with `mdx: true`), or
+  several route trees via `pagesDir`
+- Generated manifest types (`src/routes.d.ts`) and typed `Router.paths` builders
 - `_app.tsx`, pathless `_layout.tsx`, and `404.tsx` conventions
 - Route `preload`, `matchFilters`, metadata, and lazy components (with `eager` opt-out
   to avoid an initial dynamic-import waterfall)
@@ -52,8 +53,8 @@ Vite config.
 Configure Vite:
 
 ```ts
-import solid from '@solidjs/vite-plugin'
 // vite.config.ts
+import solid from '@solidjs/vite-plugin'
 import { fileRouter } from 'solid-file-router/plugin'
 import { defineConfig } from 'vite'
 
@@ -100,24 +101,25 @@ const Router = createFileRouter()
 render(() => <Router>{(props) => <>{props.children}</>}</Router>, document.getElementById('root')!)
 ```
 
-An `_app.tsx` root layout is recommended but optional. Without one, the plugin
-generates a pass-through root component.
+An `_app.tsx` root layout is recommended but optional. Without one, routes
+render at the top level of the router.
 
 ## Documentation
 
-| Document                             | Use it for                                                              |
-| ------------------------------------ | ----------------------------------------------------------------------- |
-| [Guide](docs/guide.md)               | Routes, layouts, data, navigation, and metadata                         |
-| [SSG Guide](docs/ssg.md)             | Prerender setup, route selection, output, templates, and server entries |
-| [MDX Guide](docs/mdx.md)             | Satteri setup, Markdown routes, component overrides, and HMR            |
-| [Reference](docs/reference.md)       | Exact plugin options, generated modules, types, and runtime APIs        |
-| [Migration Guide](docs/MIGRATION.md) | Upgrade breaking changes and migration from v0.7                        |
-| [Agent Guide](docs/agents.md)        | Repository map, invariants, and verification workflows                  |
+| Document                             | Use it for                                                            |
+| ------------------------------------ | --------------------------------------------------------------------- |
+| [Guide](docs/guide.md)               | Routes, layouts, data, navigation, and metadata                       |
+| [SSG Guide](docs/ssg.md)             | Prerender setup, route selection, output, preview, and server entries |
+| [MDX Guide](docs/mdx.md)             | Satteri setup, Markdown routes, component overrides, and HMR          |
+| [Reference](docs/reference.md)       | Exact plugin options, generated modules, types, and runtime APIs      |
+| [Migration Guide](docs/MIGRATION.md) | Upgrade breaking changes and migration from v0.7                      |
+| [Agent Guide](docs/agents.md)        | Repository map, invariants, and verification workflows                |
 
 Opt in to SSG with `fileRouter({ ssg: true })` and to Markdown/MDX with
 `fileRouter({ mdx: true })`. SSG requires `solid({ start: true, ssr: true })`
 and a `src/App.tsx`; MDX requires the optional `satteri` peer dependency and
-`.mdx` in the `@solidjs/vite-plugin` `extensions`. Pass an MDX options object to
+`.mdx` (plus `.md` when using `jsx: true` or `extendLoad.mdxContent`) in the
+`@solidjs/vite-plugin` `extensions`. Pass an MDX options object to
 wrap generated content with `extendLoad`, or add `src/mdx-components.tsx`
 for static component overrides. Follow the dedicated guides for complete,
 copyable setup.
@@ -128,6 +130,7 @@ To combine route trees, pass an array to `pagesDir`, with optional per-entry
 ```ts
 fileRouter({
   pagesDir: ['src/pages', { dir: 'content', extensions: ['md', 'mdx'] }],
+  mdx: true,
   ignore: ['**/*.test.tsx'],
   eager: ['/(app)', '/'],
 })

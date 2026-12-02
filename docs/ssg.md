@@ -34,18 +34,26 @@ export default function App() {
 ```
 
 `ssg: true` enables all defaults; pass `SsgOptions` to override. Build with
-`vite build --config vite.ssg.config.ts`. The plugin collects all
-static manifest routes, calls the built `dist/server/server.js`'s
-`handleRequest`, and writes one HTML file per route.
+`vite build --config vite.ssg.config.ts`. After the server bundle is built,
+the plugin collects all static manifest routes, calls the built
+`dist/server/server.js`'s `handleRequest` in-process, and writes one HTML file
+per route. The SSR build is emitted without code splitting so lazy route
+chunks share the server's runtime singletons.
 
 ## Output mapping
 
-| Route       | File                        |
-| ----------- | --------------------------- |
-| `/`         | `index.html`                |
-| `/about`    | `about.html`                |
-| `/docs/`    | `docs/index.html`           |
-| (unmatched) | `404.html` — always emitted |
+| Route                | File                        |
+| -------------------- | --------------------------- |
+| `/`                  | `index.html`                |
+| `/about`             | `about.html`                |
+| `/docs` and `/docs/` | `docs.html`                 |
+| `/docs/intro`        | `docs/intro.html`           |
+| (unmatched)          | `404.html` — always emitted |
+
+Routes are normalized before prerendering (trailing slashes removed), so an
+`index` route such as `docs/index.tsx` (`/docs/`) is written to `docs.html`.
+Configure your static host to serve `x.html` for `/x` and `/x/` (most do for
+`/x`; check trailing-slash handling).
 
 Dynamic (`:param`) and splat (`*x`) routes are skipped automatically; emit them
 explicitly through `routes`. The crawl also follows same-origin links in
@@ -79,17 +87,40 @@ headers, paths)` is re-exported from `prerender-crawler/announce`.
 ```ts
 fileRouter({
   ssg: {
+    enable: true, // default; 'build-only' skips the preview fallback, false disables SSG
     // all static routes by default; array or (routes) => routes
-    routes: ['/', '/about'],
+    routes: (routes) => [...routes, '/blog/1'],
     concurrency: 4, // default 4
     outDir: 'dist/client', // default
-    serverEntry: 'custom/entry.tsx', // Request→Response handler, non-start setups
   },
 })
 ```
 
-`serverEntry` is the escape hatch for non-start builds — export a
-`(request: Request) => Promise<Response | string>` handler.
+Every other `prerender-crawler` option (`crawlLinks`, `retries`,
+`integrations`, `hintHeader`, `emitPages`, ...) passes through; see
+[SSG options](reference.md#ssg-options).
+
+### Custom server entry
+
+`serverEntry` is the escape hatch for non-start builds. It must point at a
+**built JavaScript module** — it is loaded with Node's native `import()`, so
+`.ts`/`.tsx` sources do not work — and is resolved against the Vite root. The
+module exports either `handleRequest` or a default object with `fetch`:
+
+```ts
+// dist/server/entry.js (built output)
+export async function handleRequest(request) {
+  return new Response('<!doctype html>...', { headers: { 'content-type': 'text/html' } })
+}
+// or: export default { fetch: (request) => ... }
+```
+
+```ts
+fileRouter({ ssg: { serverEntry: 'dist/server/entry.js' } })
+```
+
+The handler returns a `Response` or an HTML string. Without `serverEntry`, the
+plugin loads `server/server.js` next to `outDir` (`dist/server/server.js`).
 
 ## Head and metadata
 
@@ -101,4 +132,13 @@ fileRouter({
 `vite preview` serves prerendered pages and returns `404.html` with status 404
 for misses — including dynamic routes that were never prerendered. The
 middleware registers before Vite's internal fallbacks so a SSG preview behaves
-like a static host.
+like a static host:
+
+- Only requests that accept `text/html` are handled; assets fall through.
+- URLs are decoded and mapped like the output table (`/x` and `/x/` →
+  `x.html`), and the Vite `base` is stripped first (requests outside `base`
+  fall through).
+- Files outside `outDir` are never read; malformed URLs fall through to the
+  next middleware.
+
+`enable: 'build-only'` prerenders without installing the preview fallback.
