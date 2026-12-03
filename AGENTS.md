@@ -164,3 +164,177 @@ routes in production, and collects `routeInfo`/`routeMetadata`.
 Loading and error components cascade `_app.tsx` -> `_layout.tsx` -> route file;
 `metadata` cascades and merges the same way. Controlled per-route via `inherit`
 (`false` or `{ loading?, error?, metadata? }`).
+
+## Operating Rules
+
+For consumer-facing integration and usage instructions, see
+[skills/solid-file-router/SKILL.md](skills/solid-file-router/SKILL.md).
+
+1. Treat source types and tests as the current truth. Documentation can lag.
+2. Do not edit generated route declarations (`playground/src/routes.d.ts`) by
+   hand; regenerate them through the plugin's type writer.
+3. Keep `@solidjs/vite-plugin` out of this package's plugin preset — consumers
+   configure it in their own Vite config.
+4. Preserve the public subpath contract: runtime in `solid-file-router`, plugin
+   in `solid-file-router/plugin`, MDX runtime in `solid-file-router/mdx`, API
+   handler in `solid-file-router/api`, ambient types in
+   `solid-file-router/client`, and fixed manifest id `virtual:routes`.
+5. `pagesDir` is resolved against the Vite **root** in the `config` hook —
+   `BaseFileSystemRouter` otherwise eagerly resolves `dir` against cwd, and
+   the route plugin calls `router.getRoutes()` from `configEnvironment` before
+   `configResolved` runs.
+6. This is v1 on the stable Solid 2 stack (`solid-js@^2`, `@solidjs/router@^2`).
+
+## Repository Source Map
+
+| Concern                                                                       | Primary source                                                 | Primary tests                                                |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| Vite preset, options, router wiring                                           | `src/plugin.ts`                                                | `tests/convention.test.ts`                                   |
+| Filename convention + `DefaultFileSystemRouter`                               | `src/convention.ts`                                            | `tests/convention.test.ts`                                   |
+| `createFileRouter`, `definePage`/`defineRoute`, inheritance, `useHead`, draft | `src/index.ts`, `src/route.ts`                                 | `tests/adapter.test.ts`                                      |
+| SSG prerender + preview fallback                                              | `src/ssg.ts`                                                   | `tests/ssg.test.ts`                                          |
+| MDX compile & Vite plugin (route/frontmatter, static `mdx-components`)        | `src/mdx/router.ts`, `src/mdx/plugin.ts`                       | `tests/mdx-module.test.ts`                                   |
+| MDX frontmatter parsing                                                       | `src/mdx/frontmatter.ts`                                       | `tests/mdx-frontmatter.test.ts`                              |
+| Scanning, manifest, duplicate routes, route tree                              | `src/fs/router.ts`, `src/fs/tree.ts`                           | `tests/fs.test.ts`, `tests/router-collision.test.ts`         |
+| `virtual:routes` codegen, type generation, HMR watcher                        | `src/fs/plugin.ts`, `src/fs/types-gen.ts`, `src/fs/watcher.ts` | `tests/plugin.test.ts`                                       |
+| Export picking (`?pick=`)                                                     | `src/fs/tree-shake.ts`                                         | `tests/tree-shake.test.ts`                                   |
+| API route matching/dispatch (`./api`)                                         | `src/fs/api.ts`                                                | `tests/fs.test.ts`                                           |
+| Runtime route data, `Router.paths`                                            | `src/index.ts`                                                 | `tests/router-context.test.ts`, `tests/router-paths.test.ts` |
+| MDX Solid 2 runtime + jsx-runtime                                             | `src/mdx/runtime.ts`                                           | `tests/mdx-runtime.test.ts`                                  |
+| `virtual:routes` + `*.mdx` declarations                                       | `client.d.ts`                                                  | `tests/` (indirect)                                          |
+
+## Behavioral Invariants
+
+### Route generation
+
+- Built-in filesystem routing scans `pagesDir` for `extensions`
+  (`js/jsx/ts/tsx` plus `md/mdx` when `mdx` is enabled).
+- `/(app)` is the root group; group segments appear in manifest paths and are
+  stripped in route-tree paths.
+- `_`-prefixed segments never generate pages; `ignore` globs match paths
+  relative to `pagesDir` and have no built-in defaults.
+- `404.tsx` maps to `*404`; `[id]` → `:id`; `-[x]` → `:x?` optional param;
+  `[...x]`/`-[...x]` → `*x` splats.
+- Two files mapping to the same manifest path: the lexicographically smallest
+  source wins with a console warning; removing it promotes the next one.
+- `?pick=` narrows module exports — never bypass it for config reads. Picking
+  supports `js/jsx/ts/tsx/mjs/cjs/mts/cts`; the `route` pick and the component
+  pick are separate module instances.
+
+### Boundary and config adaptation
+
+- `Errored` fallback receives an `ErrorAccessor` — call `err()` for the error.
+- `loadingComponent`/`errorComponent` inherit down the tree; `inherit` blocks.
+- `metadata` becomes `useHead` tags registered inside the route component.
+- `draft: true` survives dev builds and is filtered in production (with its
+  subtree).
+- Without an `errorComponent`, errors are logged in development.
+
+### Types
+
+- `virtual:routes` exports the flat manifest (default) and `pageRoutes` tree.
+- Generated `src/routes.d.ts` augments `FileRoutesRegister` (declared in
+  `client.d.ts`); never redeclare the module's `routes`/`pageRoutes` consts.
+- `Router.paths` is typed as `FileRoutePaths` from the registered manifest
+  (`any` until the file is generated).
+- `Router.paths.<seg>(params)` returns a `TypedPath` node — call it for the
+  string, pass search/hash on the terminal call.
+- `Router.fileRoutes`/`routeInfo`/`routeMetadata` come from `createFileRouter`.
+
+### SSG
+
+- Requires `solid({ start: true, ssr: true })` (or `ssg.serverEntry` for a
+  custom `Request → Response` handler).
+- Prerender runs on the **ssr** environment's `closeBundle` (client when no
+  ssr env exists) through the `prerender-crawler` engine; `SsgOptions`
+  passes all engine options through (`crawlLinks`, `retries`, `integrations`, …).
+- `announceRoutes()` (server render, ambient `getRequestEvent`) announces the
+  manifest's static routes on the `x-prerender` hint header — crawler
+  requests only. `extraPaths` announces app-expanded dynamic pages.
+- `/` → `index.html`, `/x` and `/x/` → `x.html` (routes are normalized), always
+  `404.html`.
+- Preview middleware registers **pre-internal** — misses return `404.html`
+  with status 404; dynamic routes are not served. It strips Vite's `base`,
+  decodes URLs, and never reads outside `outDir`.
+
+### MDX
+
+- Default `jsx: false` compiles with `jsxImportSource: 'solid-file-router/mdx'`,
+  routing intrinsic elements through cached `dynamic()` components so they work
+  on both client and SSR. Enabling `mdx: { jsx: true | { overrides } }` emits
+  native JSX for Solid's compiler and flattens non-overridden `_components.<tag>`
+  tags (wrapping overridden tags with `resolveMdxComponents`).
+- Component overrides use a static file convention
+  (`src/mdx-components.{tsx,ts,jsx,js}` or `mdx-components.{tsx,ts,jsx,js}`, or
+  `mdx.components`) wired as Satteri's `providerImportSource` — there is no
+  runtime `MDXContext` or `MDXProvider`. When absent, MDX compiles without a
+  provider import and uses `props.components` only.
+- `$$route` points at `virtual:sfr-mdx-route:<src>`; with `fileRouter({ mdx })`
+  its route data is inlined into `virtual:routes`, so the compiled component
+  never lands in the manifest chunk.
+- Route-only frontmatter extraction must match Satteri's fence rules (BOM,
+  trailing whitespace); `.md`/`.mdx` ids with foreign queries (`?raw`) are
+  not compiled.
+
+## Change-to-Test Matrix
+
+| Change                           | Narrow verification                                                                             |
+| -------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Filename conventions, ignores    | `pnpm test -- tests/convention.test.ts`                                                         |
+| Inheritance, metadata, draft     | `pnpm test -- tests/adapter.test.ts`                                                            |
+| SSG paths, filename map, filters | `pnpm test -- tests/ssg.test.ts`                                                                |
+| MDX module/runtime/frontmatter   | `pnpm test -- tests/mdx-module.test.ts tests/mdx-runtime.test.ts tests/mdx-frontmatter.test.ts` |
+| Export picking                   | `pnpm test -- tests/tree-shake.test.ts`                                                         |
+| Manifest codegen, duplicates     | `pnpm test -- tests/plugin.test.ts tests/router-collision.test.ts`                              |
+| Plugin/options/pipeline          | `pnpm play:build`                                                                               |
+| SSG end-to-end                   | `pnpm play:ssg:build`                                                                           |
+
+Required full verification for production changes:
+
+```bash
+pnpm typecheck && pnpm test && pnpm lint
+pnpm play:build && pnpm play:ssg:build
+```
+
+## Documentation Maintenance
+
+Before changing documentation, verify claims in this order:
+
+1. Public types in `src/index.ts`, `src/plugin.ts`, `src/route.ts`,
+   `src/convention.ts`, `client.d.ts`
+2. Defaults and generated behavior in implementation
+3. Expected edge cases in tests
+4. Runnable configuration in `playground`
+5. Existing prose
+
+Keep the documentation surfaces distinct:
+
+- `README.md`: positioning, installation, shortest working setup, navigation
+- `AGENTS.md`: maintainer conventions, architecture, invariants, and verification workflows
+- `skills/solid-file-router/SKILL.md`: user-facing entry point for setup, conventions, layouts, navigation, and metadata
+- `skills/solid-file-router/references/reference.md`: complete public behavior and exact defaults
+- `skills/solid-file-router/references/ssg.md`: the end-to-end static generation workflow
+- `skills/solid-file-router/references/mdx.md`: built-in Markdown/MDX setup and component customization
+- `skills/solid-file-router/references/migration.md`: upgrade breaking changes
+
+Do not copy a full reference section back into the README. Link to the owning
+document and keep one canonical explanation for each behavior.
+
+## Generated and Derived Files
+
+- Consumer `src/routes.d.ts` files are generated by the plugin's type writer.
+- `playground/src/routes.d.ts` is generated; do not hand-edit.
+- `dist/` is build output. Do not use it as the primary source for documentation
+  or implementation decisions.
+- `virtual:routes` exists only through Vite plugin resolution; its public type
+  declaration is `client.d.ts`.
+
+## Handoff Checklist
+
+- The requested behavior is covered without unrelated refactors.
+- Public imports and generated shapes remain compatible or the breaking change
+  is explicitly documented.
+- Relevant narrow tests pass.
+- `pnpm typecheck`, `pnpm test`, `pnpm lint` pass when applicable.
+- Generated files were changed only through their owning generator.
+- Documentation links resolve and examples match current imports and defaults.

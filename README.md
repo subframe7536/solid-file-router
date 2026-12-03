@@ -14,7 +14,7 @@ Generation).
 > `solid-js@^2`, `@solidjs/web@^2`, `@solidjs/router@^2`, `vite@^8`, and
 > `@solidjs/vite-plugin@^3`.
 >
-> Upgrading from v0.7? Read the [Migration Guide](docs/MIGRATION.md) first —
+> Upgrading from v0.7? Read the [Migration Guide](skills/solid-file-router/references/migration.md) first —
 > `createRoute`, `FileRouter`, `generatePath`, and several plugin options were
 > replaced or removed.
 
@@ -106,14 +106,14 @@ render at the top level of the router.
 
 ## Documentation
 
-| Document                             | Use it for                                                            |
-| ------------------------------------ | --------------------------------------------------------------------- |
-| [Guide](docs/guide.md)               | Routes, layouts, data, navigation, and metadata                       |
-| [SSG Guide](docs/ssg.md)             | Prerender setup, route selection, output, preview, and server entries |
-| [MDX Guide](docs/mdx.md)             | Satteri setup, Markdown routes, component overrides, and HMR          |
-| [Reference](docs/reference.md)       | Exact plugin options, generated modules, types, and runtime APIs      |
-| [Migration Guide](docs/MIGRATION.md) | Upgrade breaking changes and migration from v0.7                      |
-| [Agent Guide](docs/agents.md)        | Repository map, invariants, and verification workflows                |
+| Document                                                            | Use it for                                                            |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [Guide (Skill)](skills/solid-file-router/SKILL.md)                  | Setup, file conventions, layouts, navigation, and metadata            |
+| [SSG Guide](skills/solid-file-router/references/ssg.md)             | Prerender setup, route selection, output, preview, and server entries |
+| [MDX Guide](skills/solid-file-router/references/mdx.md)             | Satteri setup, Markdown routes, component overrides, and HMR          |
+| [Reference](skills/solid-file-router/references/reference.md)       | Exact plugin options, generated modules, types, and runtime APIs      |
+| [Migration Guide](skills/solid-file-router/references/migration.md) | Upgrade breaking changes and migration from v0.7                      |
+| [AGENTS.md](AGENTS.md)                                              | Repository map, invariants, code style, and verification workflows    |
 
 Opt in to SSG with `fileRouter({ ssg: true })` and to Markdown/MDX with
 `fileRouter({ mdx: true })`. SSG requires `solid({ start: true, ssr: true })`
@@ -137,7 +137,7 @@ fileRouter({
 ```
 
 Markdown/MDX frontmatter is optional, but using it requires the optional
-`yaml` peer dependency. See the [MDX guide](docs/mdx.md) for details.
+`yaml` peer dependency. See the [MDX guide](skills/solid-file-router/references/mdx.md) for details.
 
 ## Development
 
