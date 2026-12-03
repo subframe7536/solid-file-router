@@ -14,10 +14,7 @@ import { fileRouter } from 'solid-file-router/plugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [
-    solid({ start: true, ssr: true, extensions: ['.jsx', '.tsx', '.mdx'] }),
-    fileRouter({ ssg: true }),
-  ],
+  plugins: [solid({ start: true, ssr: true }), fileRouter({ ssg: true })],
 })
 ```
 

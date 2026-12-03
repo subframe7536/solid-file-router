@@ -5,7 +5,7 @@ description: >-
   applications. Use when setting up file-based routing, layouts, route
   metadata, typed paths (Router.paths), draft routes, Markdown/MDX routes with
   Satteri, SSG prerendering, HTTP API routes, custom filesystem routers, or
-  migrating from solid-file-router v0.7 / v1 betas.
+  migrating from solid-file-router v0.7.
 ---
 
 # solid-file-router
@@ -236,5 +236,5 @@ Read the relevant reference file when working on these topics:
   [references/mdx.md](references/mdx.md)
 - **Build-time SSG prerendering, `announceRoutes()`, custom server entry, and preview**:
   [references/ssg.md](references/ssg.md)
-- **Upgrading from v0.7 or `1.0.0-beta.7` to v1.0.0**:
+- **Upgrading from v0.7 to v1.0.0**:
   [references/migration.md](references/migration.md)

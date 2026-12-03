@@ -38,7 +38,7 @@ Install the router and the Solid/Vite dependencies:
 
 ```bash
 pnpm add solid-file-router @solidjs/router @solidjs/web solid-js
-pnpm add -d vite @solidjs/vite-plugin
+pnpm add -D vite @solidjs/vite-plugin
 # Optional: required for Markdown/MDX routes and YAML frontmatter
 pnpm add -D satteri yaml
 ```
@@ -117,12 +117,11 @@ render at the top level of the router.
 
 Opt in to SSG with `fileRouter({ ssg: true })` and to Markdown/MDX with
 `fileRouter({ mdx: true })`. SSG requires `solid({ start: true, ssr: true })`
-and a `src/App.tsx`; MDX requires the optional `satteri` peer dependency and
-`.mdx` (plus `.md` when using `jsx: true` or `extendLoad.mdxContent`) in the
-`@solidjs/vite-plugin` `extensions`. Pass an MDX options object to
-wrap generated content with `extendLoad`, or add `src/mdx-components.tsx`
-for static component overrides. Follow the dedicated guides for complete,
-copyable setup.
+and a `src/App.tsx`; MDX requires the optional `satteri` peer dependency (plus
+`.md`/`.mdx` in `@solidjs/vite-plugin`'s `extensions` when using `jsx: true` or
+`extendLoad.mdxContent`). Pass an MDX options object to wrap generated content
+with `extendLoad`, or add `src/mdx-components.tsx` for static component
+overrides. Follow the dedicated guides for complete, copyable setup.
 
 To combine route trees, pass an array to `pagesDir`, with optional per-entry
 `extensions` and `ignore`:

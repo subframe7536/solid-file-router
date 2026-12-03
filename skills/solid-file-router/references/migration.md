@@ -1,12 +1,10 @@
-# Migration to v1.0.0
+# Migration from v0.7 to v1.0.0
 
 `solid-file-router` v1 is a thin preset over the stable Solid 2 stack
 (`solid-js@^2`, `@solidjs/web@^2`, `@solidjs/router@^2`, `vite@^8`,
 `@solidjs/vite-plugin@^3`).
 
-## Upgrading from v0.7
-
-### Vite config
+## Vite config
 
 Replace `vite-plugin-solid` with `@solidjs/vite-plugin`:
 
@@ -19,7 +17,7 @@ export default defineConfig({
 })
 ```
 
-### Plugin option changes
+## Plugin option changes
 
 | v0.7                                                                                            | v1                                                                      |
 | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -37,7 +35,7 @@ export default defineConfig({
 > Important: `components/` is no longer ignored by default. Rename to
 > `_components/` or add `ignore: ['components/**']`.
 
-### Route modules
+## Route modules
 
 Replace `export default createRoute({ ..., component })` with separate `route`
 and `default` exports:
@@ -55,7 +53,7 @@ export const route = defineRoute({
 export default definePage((props) => <div>{props.children}</div>)
 ```
 
-### App entry
+## App entry
 
 Replace `createClientEntry` + `FileRouter` from `virtual:routes` with
 `createFileRouter()` + `@solidjs/web`'s `render` (or `src/App.tsx` under
@@ -69,7 +67,7 @@ const Router = createFileRouter()
 render(() => <Router>{(props) => <>{props.children}</>}</Router>, document.getElementById('root')!)
 ```
 
-### API replacement table
+## API replacement table
 
 | v0.7                                                              | v1                                                                 |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -89,29 +87,10 @@ render(() => <Router>{(props) => <>{props.children}</>}</Router>, document.getEl
 | `<A>` component                                                   | Plain `<a>`                                                        |
 | `createResource` / `Suspense` / `ErrorBoundary`                   | Solid 2 async signals / `query` / `Loading` / `Errored`            |
 
-### Filename & MDX differences
+## Filename & MDX differences
 
 - `-literal` optional literal segments are emitted as plain literals.
 - MDX route config uses top-level frontmatter keys (`draft`, `metadata`,
   `matchFilters`, `inherit`, `info`) instead of `createRoute`.
 - `filter`, `pagesDir`, and `transformPath` MDX options were removed; use
   plugin-level `ignore`/`pagesDir` or a custom `router`.
-
-## Upgrading from `1.0.0-beta.7` → `1.0.0`
-
-- **Regenerate `src/routes.d.ts`**: now augments `FileRoutesRegister` instead of
-  redeclaring `virtual:routes`. Run dev or build once to rewrite it.
-- **`Router.paths`**: now works at runtime and is strictly typed via
-  `FileRoutePaths`.
-- **`createFileRouter({ routes })`**: takes `ReadonlyArray<FileRouteTreeEntry>`.
-- **Duplicate route files**: lexicographically smallest path wins with a
-  console warning (previously last scanned file silently won).
-- **SSG `/x/` preview**: `/x/` now maps to `x.html`, respects Vite `base`, and
-  never serves files outside `outDir`.
-- **`ssg.serverEntry`**: resolved against the Vite root (previously cwd) and
-  must be a built JS module.
-- **Export picking**: covers `mjs`, `cjs`, `mts`, `cts`; strips unused
-  destructured exports, TS overloads, and unused CSS side-effect imports.
-- **MDX**: BOM and trailing whitespace on frontmatter fences are supported;
-  `?raw`/`?url` imports are no longer compiled; unserializable frontmatter
-  values fail with the offending key path.
