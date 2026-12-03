@@ -2,6 +2,17 @@
   "name": "solid-file-router",
   "version": "1.0.0-beta.7",
   "description": "Type safe file router for solid.js",
+  "keywords": [
+    "file-based-routing",
+    "file-router",
+    "mdx",
+    "solid",
+    "solid-router",
+    "solidjs",
+    "ssg",
+    "vite",
+    "vite-plugin"
+  ],
   "homepage": "https://github.com/subframe7536/solid-file-router#readme",
   "bugs": {
     "url": "https://github.com/subframe7536/solid-file-router/issues"
