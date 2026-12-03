@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -24,6 +26,12 @@ describe('normalizePath and cleanPath', () => {
   it('cleans path prefix and extension', () => {
     const config = { dir: '/app/src/pages', extensions: ['tsx', 'ts'] }
     expect(cleanPath('/app/src/pages/blog/[id].tsx', config)).toBe('/blog/[id]')
+    expect(
+      cleanPath(String.raw`C:\app\src\pages\blog\[id].tsx`, {
+        dir: 'C:/app/src/pages',
+        extensions: ['tsx', 'ts'],
+      }),
+    ).toBe('/blog/[id]')
   })
 })
 
@@ -207,8 +215,10 @@ describe('baseFileSystemRouter with tinyglobby', () => {
 })
 
 describe('incremental route updates', () => {
+  const dir = normalizePath(resolve('/x'))
+  const file = `${dir}/a.tsx`
   const config = {
-    dir: '/x',
+    dir,
     extensions: ['tsx'],
     toPath: () => '/a',
   }
@@ -216,13 +226,13 @@ describe('incremental route updates', () => {
   it('skips reload when rescanning produces an identical entry', async () => {
     const router = new BaseFileSystemRouter({
       ...config,
-      toRoute: () => ({ path: '/a', page: true, $component: { src: '/x/a.tsx', pick: ['d'] } }),
+      toRoute: () => ({ path: '/a', page: true, $component: { src: file, pick: ['d'] } }),
     })
-    await router.updateRoute('/x/a.tsx')
+    await router.updateRoute(file)
     const events: Array<string> = []
     router.on('reload', (evt) => events.push(evt.detail.type))
     const version = router.version
-    await router.updateRoute('/x/a.tsx')
+    await router.updateRoute(file)
     expect(events).toEqual([])
     expect(router.version).toBe(version)
   })
@@ -233,11 +243,11 @@ describe('incremental route updates', () => {
       ...config,
       toRoute: () => ({ path: '/a', page: true, extra: flag }),
     })
-    await router.updateRoute('/x/a.tsx')
+    await router.updateRoute(file)
     const events: Array<string> = []
     router.on('reload', (evt) => events.push(evt.detail.type))
     flag = true
-    await router.updateRoute('/x/a.tsx')
+    await router.updateRoute(file)
     expect(events).toEqual(['update'])
   })
 
@@ -247,11 +257,11 @@ describe('incremental route updates', () => {
       ...config,
       toRoute: () => ({ path, page: true }),
     })
-    await router.updateRoute('/x/a.tsx')
+    await router.updateRoute(file)
     const events: Array<string> = []
     router.on('reload', (evt) => events.push(evt.detail.type))
     path = '/b'
-    await router.updateRoute('/x/a.tsx')
+    await router.updateRoute(file)
     expect(events).toEqual(['remove', 'add'])
     expect(router.routes.map((r) => r.path)).toEqual(['/b'])
   })

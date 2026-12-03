@@ -1,7 +1,7 @@
 import picomatch from 'picomatch'
 
 import { VID_MDX_ROUTE } from './const'
-import { cleanPath, PageFileSystemRouter } from './fs'
+import { cleanPath, normalizePath, PageFileSystemRouter } from './fs'
 import type { PageFileSystemRouterConfig, RouteManifestEntry } from './fs'
 
 const REG_GROUP = /^\([\w-]+\)$/
@@ -130,16 +130,18 @@ export class DefaultFileSystemRouter extends PageFileSystemRouter {
 
   override isRoute(src: string): boolean {
     // `src` is absolute; ignore globs are matched relative to `dir`.
-    const relative = src.slice(this.config.dir.length).replace(/^\/+/, '')
-    return super.isRoute(src) && !this.isIgnored(relative)
+    const normalized = normalizePath(src)
+    const relative = normalized.slice(this.config.dir.length).replace(/^\/+/, '')
+    return super.isRoute(normalized) && !this.isIgnored(relative)
   }
 
   override toRoute(src: string): RouteManifestEntry | undefined {
+    const normalized = normalizePath(src)
     if (this.config.toRoute) {
-      return super.toRoute(src)
+      return super.toRoute(normalized)
     }
-    if (/\.mdx?$/i.test(src)) {
-      const path = this.toPath(src)
+    if (/\.mdx?$/i.test(normalized)) {
+      const path = this.toPath(normalized)
       if (path === undefined) {
         return
       }
@@ -148,11 +150,11 @@ export class DefaultFileSystemRouter extends PageFileSystemRouter {
       // manifest never eagerly bundles the compiled component.
       return {
         page: true,
-        $component: { src, pick: ['default', '$css'] },
-        $$route: { src: `${VID_MDX_ROUTE}${src}`, pick: ['route'] },
+        $component: { src: normalized, pick: ['default', '$css'] },
+        $$route: { src: `${VID_MDX_ROUTE}${normalized}`, pick: ['route'] },
         path,
       }
     }
-    return super.toRoute(src)
+    return super.toRoute(normalized)
   }
 }

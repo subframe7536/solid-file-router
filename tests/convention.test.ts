@@ -68,4 +68,16 @@ describe('defaultFileSystemRouter', () => {
     expect(custom.isRoute(`${pages}/a/x.test.tsx`)).toBe(false)
     expect(custom.isRoute(`${pages}/about.tsx`)).toBe(true)
   })
+
+  it('handles Windows backslash paths in isRoute and toPath', () => {
+    const custom = new DefaultFileSystemRouter({
+      dir: 'src/pages',
+      extensions: ['tsx'],
+      ignore: ['components/**'],
+    })
+    const pagesWin = `${custom.config.dir}/`.replaceAll('/', '\\')
+    expect(custom.isRoute(`${pagesWin}blog\\[id].tsx`)).toBe(true)
+    expect(custom.isRoute(`${pagesWin}components\\Button.tsx`)).toBe(false)
+    expect(custom.toPath(`${pagesWin}blog\\[id].tsx`)).toBe('/(app)/blog/:id')
+  })
 })

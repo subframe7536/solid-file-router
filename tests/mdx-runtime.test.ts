@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { renderToString } from '@solidjs/web'
 // @ts-expect-error jsdom does not ship TypeScript declarations
 import { JSDOM } from 'jsdom'
-import { build } from 'vite'
+import { build, normalizePath } from 'vite'
 import type { InlineConfig, Plugin } from 'vite'
 import { describe, expect, it } from 'vitest'
 
@@ -48,18 +48,20 @@ export function MyComp(props) {
 `
 
 function virtualModulePlugin(modules: Record<string, string>): Plugin {
+  const normalized = new Map(
+    Object.entries(modules).map(([key, value]) => [normalizePath(key), value]),
+  )
   return {
     name: 'virtual-mdx-test-modules',
     enforce: 'pre',
     resolveId(id) {
-      if (id in modules) {
-        return id
+      const key = normalizePath(id)
+      if (normalized.has(key)) {
+        return key
       }
     },
     load(id) {
-      if (id in modules) {
-        return modules[id]
-      }
+      return normalized.get(normalizePath(id))
     },
   }
 }

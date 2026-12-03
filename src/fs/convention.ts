@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { parseSync } from 'vite'
 
-import { BaseFileSystemRouter, cleanPath } from './router'
+import { BaseFileSystemRouter, cleanPath, normalizePath } from './router'
 import type { ModuleRef, PageFileSystemRouterConfig, RouteManifestEntry } from './types'
 
 export interface StaticExportEntry {
@@ -169,20 +169,21 @@ export class PageFileSystemRouter extends BaseFileSystemRouter {
   }
 
   override toRoute(src: string): RouteManifestEntry | undefined {
+    const normalized = normalizePath(src)
     if (this.config.toRoute) {
-      return super.toRoute(src)
+      return super.toRoute(normalized)
     }
-    const path = this.toPath(src)
+    const path = this.toPath(normalized)
     if (path === undefined) {
       return undefined
     }
     const components = this.config.components ?? true
-    if (src.endsWith('.md') || src.endsWith('.mdx')) {
+    if (normalized.endsWith('.md') || normalized.endsWith('.mdx')) {
       return {
         page: true,
         $component: components
           ? {
-              src,
+              src: normalized,
               pick: ['$css'],
             }
           : undefined,
@@ -191,14 +192,14 @@ export class PageFileSystemRouter extends BaseFileSystemRouter {
       }
     }
     const methods = httpMethodsOf(this.config)
-    const { exports, defaultDirective } = analyzeRouteModule(src)
+    const { exports, defaultDirective } = analyzeRouteModule(normalized)
     const exportNames = exports.map(getExportName)
     const localExportNames = exports
       .map(getLocalExportName)
       .filter((name): name is string => name !== undefined)
     const hasDefault = exportNames.includes('default')
     const hasRouteConfig = exportNames.includes('route')
-    const handlers = createHandlerRefs(src, exportNames, methods)
+    const handlers = createHandlerRefs(normalized, exportNames, methods)
     const hasHandlers = Object.keys(handlers).length > 0
     const server =
       this.config.serverComponents === true && hasDefault && defaultDirective === 'use server'
@@ -210,7 +211,7 @@ export class PageFileSystemRouter extends BaseFileSystemRouter {
         $component:
           components && hasDefault
             ? {
-                src,
+                src: normalized,
                 pick: server
                   ? ['default']
                   : [
@@ -225,7 +226,7 @@ export class PageFileSystemRouter extends BaseFileSystemRouter {
             : undefined,
         $$route: hasRouteConfig
           ? {
-              src,
+              src: normalized,
               pick: ['route'],
             }
           : undefined,

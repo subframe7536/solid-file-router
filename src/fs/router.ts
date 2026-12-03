@@ -18,7 +18,9 @@ export function normalizePath(path: string): string {
 
 /** Strips the route dir prefix and the file extension from a source path. */
 export function cleanPath(src: string, config: FileSystemRouterConfig): string {
-  const sub = src.slice(config.dir.length)
+  const normalized = normalizePath(src)
+  const dir = normalizePath(config.dir)
+  const sub = normalized.slice(dir.length)
   const dot = sub.lastIndexOf('.')
   return dot !== -1 && config.extensions.includes(sub.slice(dot + 1)) ? sub.slice(0, dot) : sub
 }
@@ -60,7 +62,7 @@ export class BaseFileSystemRouter extends EventTarget {
 
   isRoute(src: string): boolean {
     this.matcher ??= picomatch(this.glob())
-    return this.matcher(src)
+    return this.matcher(normalizePath(src))
   }
 
   /**
