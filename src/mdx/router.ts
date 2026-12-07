@@ -96,16 +96,20 @@ export interface MdxLoadContext<TData = unknown> {
 export interface MdxLoadExtension {
   /**
    * Extra import statements prepended to the generated component module
-   * (for example, to import layout wrappers or virtual data modules used in `mdxContent`).
+   * (for example, to import layout wrappers or virtual data modules used in `mdxContent` or `wrapperExprProps`).
    */
   imports?: ReadonlyArray<string>
+  /** Extra route configuration merged on top of frontmatter and `extendRoute` config. */
+  routeConfig?: Partial<MdxRouteConfig>
+  /** Static props serialized via `serializeJavaScriptValue` and injected into the wrapper. */
+  wrapperProps?: Record<string, unknown>
+  /** Raw JS expressions (e.g. identifiers from `imports`) injected as prop values into the wrapper. */
+  wrapperExprProps?: Record<string, string>
   /**
-   * JSX expression rendered by the generated route component.
-   * Can reference `props`, `MDXContent`, and `components`.
+   * Low-level escape hatch: JSX expression rendered by the generated route component.
+   * Can reference `props`, `MDXContent`, and `components`. Takes precedence over `wrapperProps` / auto-wrapping.
    */
   mdxContent?: string
-  /** Extra route configuration merged on top of frontmatter config. */
-  routeConfig?: Partial<MdxRouteConfig>
 }
 
 export interface MdxOptions<TData = unknown> extends Omit<MdxCompileOptions, 'jsx'> {
@@ -136,6 +140,13 @@ export interface MdxOptions<TData = unknown> extends Omit<MdxCompileOptions, 'js
    * during full compilation.
    */
   headings?: boolean | MdxHeadingsOptions
+  /**
+   * Automatically inject `frontmatter`, `headings`, `routePath`, and `path`
+   * (plus `extendLoad` `wrapperProps`/`wrapperExprProps`) into `MDXContent`
+   * when a static `mdx-components` module or wrapper props are present.
+   * @default true
+   */
+  wrapper?: boolean
   /** Extends the generated route module without taking over MDX compilation. */
   extendLoad?: (
     document: Readonly<MdxRouteDocument>,
@@ -158,6 +169,9 @@ export type { MdxRouteConfig } from './frontmatter'
 
 const REG_MDX_DEFAULT_EXPORT = /\n?export default MDXContent;\s*/
 const REG_FRONTMATTER_EXPORT = /\bexport\s+(?:const|let|var|function|class)\s+frontmatter\b/
+const REG_HEADINGS_EXPORT = /\bexport\s+(?:const|let|var|function|class)\s+headings\b/
+const REG_JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+const REG_JSX_ATTR_NAME = /^[A-Za-z_$][\w$-]*$/
 const HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
 let satteriPromise: Promise<typeof import('satteri')> | undefined
 
@@ -463,6 +477,7 @@ async function compileMdxDocument<TData>(
     extendRoute: _extendRoute,
     headings: headingsOption,
     jsx: jsxOption,
+    wrapper: _wrapper,
     ...compileOptions
   } = options
   if (compileOptions.outputFormat && compileOptions.outputFormat !== 'program') {
@@ -560,12 +575,29 @@ export interface CompiledMdxRouteData {
   frontmatter: Record<string, unknown>
   routeConfig: MdxRouteConfig
   data: Data
+  context?: MdxLoadContext<unknown>
+  jsx?: boolean
+  wrapper?: boolean
   providerImportSource?: string
 }
 
+interface WrapperPropEntry {
+  key: string
+  expr: string
+  shorthand?: boolean
+}
+
+function formatObjectPropKey(key: string): string {
+  if (key === '__proto__') {
+    return '["__proto__"]'
+  }
+  return REG_JS_IDENTIFIER.test(key) ? key : JSON.stringify(key)
+}
+
 /**
- * Compiles a Markdown/MDX document and runs `extendLoad` once, returning the
- * shared intermediate representation used for both component and `$$route` modules.
+ * Compiles a Markdown/MDX document and runs `extendRoute` (if present) followed
+ * by `extendLoad` once, returning the shared intermediate representation used
+ * for both component and `$$route` modules.
  */
 export async function compileMdxRouteDocument<TData>(
   source: string,
@@ -574,35 +606,62 @@ export async function compileMdxRouteDocument<TData>(
   context?: MdxLoadContext<TData>,
 ): Promise<CompiledMdxRouteData> {
   const result = await compileMdxDocument(source, sourcePath, options)
+  const resolvedContext = context ?? { path: sourcePath, sourcePath }
+  const routeInput: MdxRouteInput = {
+    source,
+    frontmatter: result.frontmatter,
+    routeConfig: result.routeConfig,
+    ...(result.headings ? { headings: result.headings } : {}),
+  }
+  const baseRouteConfig: MdxRouteConfig = options.extendRoute
+    ? { ...result.routeConfig, ...(await options.extendRoute(routeInput, resolvedContext)) }
+    : result.routeConfig
   const document: MdxRouteDocument = {
     source,
     code: result.code.replace(REG_MDX_DEFAULT_EXPORT, ''),
     component: 'MDXContent',
     frontmatter: result.frontmatter,
-    routeConfig: result.routeConfig,
+    routeConfig: baseRouteConfig,
     data: result.data,
     ...(result.headings ? { headings: result.headings } : {}),
   }
-  const extension = await options.extendLoad?.(
-    document,
-    context ?? { path: sourcePath, sourcePath },
-  )
+  const extension = await options.extendLoad?.(document, resolvedContext)
   return {
     document,
     extension,
     frontmatter: result.frontmatter,
-    routeConfig: { ...result.routeConfig, ...extension?.routeConfig },
+    routeConfig: { ...baseRouteConfig, ...extension?.routeConfig },
     data: result.data,
+    context: resolvedContext,
+    jsx: Boolean(options.jsx),
+    wrapper: options.wrapper !== false,
     ...(result.providerImportSource ? { providerImportSource: result.providerImportSource } : {}),
   }
 }
 
 /** Renders the full route component module from a precompiled MDX route document. */
 export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxModuleResult {
-  const { document, extension, frontmatter, routeConfig, data, providerImportSource } = compiled
+  const {
+    document,
+    extension,
+    frontmatter,
+    routeConfig,
+    data,
+    context,
+    jsx: emitJsx = false,
+    wrapper = true,
+    providerImportSource,
+  } = compiled
   const extraImports = (extension?.imports ?? [])
     .map((statement) => statement.trim())
     .filter(Boolean)
+  const wrapperPropsEntries = Object.entries(extension?.wrapperProps ?? {}).filter(
+    ([, value]) => value !== undefined,
+  )
+  const wrapperExprPropsEntries = Object.entries(extension?.wrapperExprProps ?? {}).filter(
+    ([, value]) => value.trim() !== '',
+  )
+  const hasWrapperProps = wrapperPropsEntries.length > 0 || wrapperExprPropsEntries.length > 0
 
   let moduleCode = document.code
   let component = document.component
@@ -636,20 +695,87 @@ export function renderMdxComponentModule(compiled: CompiledMdxRouteData): MdxMod
       '}',
     ].join('\n')
     component = contentName
+  } else if (wrapper && (providerImportSource || hasWrapperProps)) {
+    // Satteri's compiled `MDXContent` already renders `_components.wrapper`
+    // (`MDXLayout`) internally and forwards all props to it. Pass the injected
+    // metadata and wrapper props directly to `MDXContent` to avoid double-wrapping.
+    const reservedSource = [
+      moduleCode,
+      ...extraImports,
+      ...wrapperExprPropsEntries.map(([, expr]) => expr),
+    ].join('\n')
+    const contentName = getUniqueName(reservedSource, '__sfr_mdx_content')
+
+    const propMap = new Map<string, WrapperPropEntry>()
+    propMap.set('frontmatter', { key: 'frontmatter', expr: 'frontmatter', shorthand: true })
+    propMap.set('headings', { key: 'headings', expr: 'headings', shorthand: true })
+    if (context?.routePath !== undefined) {
+      propMap.set('routePath', { key: 'routePath', expr: JSON.stringify(context.routePath) })
+    }
+    if (context?.path !== undefined) {
+      propMap.set('path', { key: 'path', expr: JSON.stringify(context.path) })
+    }
+    for (const [key, value] of wrapperPropsEntries) {
+      propMap.set(key, {
+        key,
+        expr: serializeJavaScriptValue(value, `wrapperProps.${key}`),
+      })
+    }
+    for (const [key, expr] of wrapperExprPropsEntries) {
+      propMap.set(key, { key, expr: expr.trim() })
+    }
+
+    if (emitJsx) {
+      const jsxAttrs: Array<string> = []
+      for (const entry of propMap.values()) {
+        if (entry.key !== '__proto__' && REG_JSX_ATTR_NAME.test(entry.key)) {
+          jsxAttrs.push(`${entry.key}={${entry.expr}}`)
+        } else {
+          jsxAttrs.push(`{...{ ${formatObjectPropKey(entry.key)}: ${entry.expr} }}`)
+        }
+      }
+      jsxAttrs.push('{...props}')
+      moduleCode = [
+        ...(extraImports.length > 0 ? [...extraImports, ''] : []),
+        moduleCode,
+        '',
+        `const ${contentName} = (props) => <${component} ${jsxAttrs.join(' ')} />`,
+      ].join('\n')
+    } else {
+      const jsxName = getUniqueName(reservedSource, '__sfr_mdx_jsx')
+      const objectProps = [...propMap.values()]
+        .map((entry) =>
+          entry.shorthand ? entry.key : `${formatObjectPropKey(entry.key)}: ${entry.expr}`,
+        )
+        .join(', ')
+      const imports = [`import { jsx as ${jsxName} } from 'solid-file-router/mdx'`, ...extraImports]
+      moduleCode = [
+        ...imports,
+        '',
+        moduleCode,
+        '',
+        `const ${contentName} = (props) => ${jsxName}(${component}, Object.assign({ ${objectProps} }, props))`,
+      ].join('\n')
+    }
+    component = contentName
   } else if (extraImports.length > 0) {
     moduleCode = [...extraImports, '', moduleCode].join('\n')
   }
 
-  const code = [
-    moduleCode,
-    '',
+  const exports = [
     `export const route = ${serializeJavaScriptValue(routeConfig, 'route')}`,
-    REG_FRONTMATTER_EXPORT.test(moduleCode)
-      ? ''
-      : `export const frontmatter = ${serializeJavaScriptValue(frontmatter, 'frontmatter')}`,
+    ...(REG_FRONTMATTER_EXPORT.test(moduleCode)
+      ? []
+      : [`export const frontmatter = ${serializeJavaScriptValue(frontmatter, 'frontmatter')}`]),
+    ...(REG_HEADINGS_EXPORT.test(moduleCode)
+      ? []
+      : [
+          `export const headings = ${serializeJavaScriptValue(document.headings ?? [], 'headings')}`,
+        ]),
     `export default ${component}`,
-    '',
-  ].join('\n')
+  ]
+
+  const code = [moduleCode, '', ...exports, ''].join('\n')
 
   return { code, frontmatter, routeConfig, data }
 }

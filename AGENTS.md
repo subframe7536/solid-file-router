@@ -90,9 +90,14 @@ pnpm play:build && pnpm play:ssg:build
 - **MDX**: default `jsx: false` uses `jsxImportSource: 'solid-file-router/mdx'`
   (`dynamic()`-backed); `jsx: true | { overrides }` emits native JSX and
   flattens non-overridden tags. Overrides use static `mdx-components` discovery
-  (no runtime context). `$$route` (`virtual:sfr-mdx-route:<src>`) is inlined
-  into `virtual:routes`. Frontmatter extraction matches Satteri fence rules
-  (BOM, trailing whitespace); foreign queries (`?raw`) are skipped.
+  (no runtime context). Compiled modules export `headings` (`[]` by default) and
+  auto-inject `frontmatter`, `headings`, `routePath`, `path`, `wrapperProps`,
+  and `wrapperExprProps` through `MDXContent` (to Satteri's internal
+  `MDXLayout`/`wrapper`) unless `wrapper: false` or `mdxContent` is set.
+  `compileMdxRouteDocument` inherits `extendRoute` into `extendLoad`; `$$route`
+  (`virtual:sfr-mdx-route:<src>`) keeps the `extendRoute` fast path and is
+  inlined into `virtual:routes`. Frontmatter extraction matches Satteri fence
+  rules (BOM, trailing whitespace); foreign queries (`?raw`) are skipped.
 
 ## Documentation Surfaces
 

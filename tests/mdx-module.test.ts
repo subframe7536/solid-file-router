@@ -261,6 +261,170 @@ describe('compileMdx', () => {
       await rm(tempRoot, { recursive: true, force: true })
     }
   })
+
+  it('exports headings (defaulting to []) and auto-injects wrapper props in jsx: false mode', async () => {
+    const plain = await compileMdx(source, '/tmp/post.mdx')
+    expect(plain.code).toContain('export const headings = []')
+    expect(plain.code).toContain('export default MDXContent')
+
+    const { code } = await compileMdx(
+      headingsSource,
+      '/tmp/headings.mdx',
+      {
+        components: '/app/src/mdx-components.tsx',
+        headings: { minDepth: 2, maxDepth: 3 },
+      },
+      { path: 'guide/headings', routePath: '/guide/headings', sourcePath: '/tmp/headings.mdx' },
+    )
+    expect(code).toContain("import { jsx as __sfr_mdx_jsx } from 'solid-file-router/mdx'")
+    expect(code).toContain(
+      'const __sfr_mdx_content = (props) => __sfr_mdx_jsx(MDXContent, Object.assign({ frontmatter, headings, routePath: "/guide/headings", path: "guide/headings" }, props))',
+    )
+    expect(code).toContain('export const headings = [')
+    expect(code).toContain('"slug": "with-icon"')
+    expect(code).toContain('export default __sfr_mdx_content')
+    expect(code).not.toContain('<MDXContent')
+  })
+
+  it('auto-injects wrapper props as native JSX in jsx: true mode', async () => {
+    const { code } = await compileMdx(
+      headingsSource,
+      '/tmp/headings.mdx',
+      {
+        components: '/app/src/mdx-components.tsx',
+        headings: true,
+        jsx: true,
+        extendLoad: () => ({
+          imports: ["import apiDoc from 'virtual:api-doc/headings'"],
+          wrapperProps: { sourcePath: 'docs/headings.mdx' },
+          wrapperExprProps: { apiDoc: 'apiDoc' },
+        }),
+      },
+      { path: 'guide/headings', routePath: '/guide/headings', sourcePath: '/tmp/headings.mdx' },
+    )
+    expect(code).not.toContain("from 'solid-file-router/mdx'")
+    expect(code).toContain("import apiDoc from 'virtual:api-doc/headings'")
+    expect(code).toContain(
+      'const __sfr_mdx_content = (props) => <MDXContent frontmatter={frontmatter} headings={headings} routePath={"/guide/headings"} path={"guide/headings"} sourcePath={"docs/headings.mdx"} apiDoc={apiDoc} {...props} />',
+    )
+    expect(code).toContain('export default __sfr_mdx_content')
+  })
+
+  it('skips automatic wrapper injection when wrapper is false', async () => {
+    const { code } = await compileMdx(
+      source,
+      '/tmp/post.mdx',
+      {
+        components: '/app/src/mdx-components.tsx',
+        wrapper: false,
+      },
+      { path: 'post', routePath: '/post', sourcePath: '/tmp/post.mdx' },
+    )
+    expect(code).toContain('export default MDXContent')
+    expect(code).not.toContain('__sfr_mdx_content')
+  })
+
+  it('serializes wrapperProps safely and reports invalid values with key path and source file', async () => {
+    const { code } = await compileMdx(source, '/tmp/post.mdx', {
+      extendLoad: () => ({
+        wrapperProps: {
+          meta: { count: 2, published: new Date('2026-01-01T00:00:00.000Z') },
+          ['__proto__']: { safe: true },
+        },
+      }),
+    })
+    expect(code).toContain(
+      'meta: { "count": 2, "published": new Date("2026-01-01T00:00:00.000Z") }',
+    )
+    expect(code).toContain('["__proto__"]: { "safe": true }')
+
+    await expect(
+      compileMdx(source, '/tmp/bad.mdx', {
+        extendLoad: () => ({
+          wrapperProps: { badNum: Number.POSITIVE_INFINITY },
+        }),
+      }),
+    ).rejects.toThrow('Cannot serialize wrapperProps.badNum: non-finite number Infinity')
+
+    const plugin = createMdxPlugin({
+      extendLoad: () => ({
+        wrapperProps: { badFn: () => {} },
+      }),
+    })
+    const transform = plugin.transform as TransformHook
+    await expect(transform.handler(source, '/tmp/bad-plugin.mdx')).rejects.toThrow(
+      'Cannot serialize wrapperProps.badFn: unsupported function value',
+    )
+    await expect(transform.handler(source, '/tmp/bad-plugin.mdx')).rejects.toThrow(
+      '(in /tmp/bad-plugin.mdx)',
+    )
+  })
+
+  it('avoids identifier collisions with extendLoad imports and wrapperExprProps', async () => {
+    const { code } = await compileMdx(source, '/tmp/post.mdx', {
+      extendLoad: () => ({
+        imports: ["import { __sfr_mdx_content, __sfr_mdx_jsx } from './taken'"],
+        wrapperExprProps: {
+          a: '__sfr_mdx_content',
+          b: '__sfr_mdx_jsx',
+        },
+      }),
+    })
+    expect(code).toContain("import { jsx as __sfr_mdx_jsx_1 } from 'solid-file-router/mdx'")
+    expect(code).toContain('const __sfr_mdx_content_1 = (props) => __sfr_mdx_jsx_1(MDXContent,')
+    expect(code).toContain('a: __sfr_mdx_content, b: __sfr_mdx_jsx')
+    expect(code).toContain('export default __sfr_mdx_content_1')
+  })
+
+  it('inherits extendRoute routeConfig into extendLoad and lets extendLoad override it', async () => {
+    let seenRouteConfig: unknown
+    const result = await compileMdx(
+      source,
+      '/tmp/post.mdx',
+      {
+        extendRoute: (doc) => ({
+          metadata: { title: String(doc.frontmatter.title), description: 'From extendRoute' },
+          info: { category: 'docs' } as any,
+        }),
+        extendLoad: (doc) => {
+          seenRouteConfig = doc.routeConfig
+          return {
+            routeConfig: {
+              draft: false,
+            },
+          }
+        },
+      },
+      { path: 'post', routePath: '/post', sourcePath: '/tmp/post.mdx' },
+    )
+    expect(seenRouteConfig).toEqual({
+      draft: true,
+      info: { category: 'docs' },
+      inherit: undefined,
+      matchFilters: undefined,
+      metadata: { title: 'Test Post', description: 'From extendRoute' },
+    })
+    expect(result.routeConfig.draft).toBe(false)
+    expect(result.routeConfig.info).toEqual({ category: 'docs' })
+    expect(result.routeConfig.metadata).toEqual({
+      title: 'Test Post',
+      description: 'From extendRoute',
+    })
+  })
+
+  it('gives mdxContent precedence over wrapperProps and automatic wrapping', async () => {
+    const { code } = await compileMdx(source, '/tmp/post.mdx', {
+      components: '/app/src/mdx-components.tsx',
+      extendLoad: () => ({
+        wrapperProps: { ignored: true },
+        wrapperExprProps: { alsoIgnored: 'foo' },
+        mdxContent: '<section><MDXContent {...props} /></section>',
+      }),
+    })
+    expect(code).toContain('return <section><MDXContent {...props} /></section>')
+    expect(code).not.toContain('ignored')
+    expect(code).not.toContain('alsoIgnored')
+  })
 })
 
 describe('compileMdxRouteModule', () => {

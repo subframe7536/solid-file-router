@@ -367,7 +367,11 @@ export function createMdxIntegration<TData = unknown>(
         }
         const sourcePath = stripQuery(fullId)
         const compiled = await compileCached(code, sourcePath)
-        return renderMdxComponentModule(compiled).code
+        try {
+          return renderMdxComponentModule(compiled).code
+        } catch (error) {
+          throw new Error(`${(error as Error).message} (in ${sourcePath})`, { cause: error })
+        }
       },
     },
   }

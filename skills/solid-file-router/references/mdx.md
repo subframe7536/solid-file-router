@@ -35,11 +35,11 @@ export default defineConfig({
 
 ## Frontmatter & Module Shape
 
-Compiled modules export `route`, `frontmatter`, and a default `MDXContent`
-component:
+Compiled modules export `route`, `frontmatter`, `headings`, and a default
+`MDXContent` component:
 
 ```ts
-import Post, { frontmatter, route } from './post.mdx'
+import Post, { frontmatter, headings, route } from './post.mdx'
 ```
 
 Route config is read from **top-level frontmatter keys** (not a nested `route:`
@@ -67,8 +67,9 @@ Frontmatter rules:
   (`.inf`, `.nan`) and YAML types like `!!binary`, `!!set`, or `!!omap` fail
   the build with the offending key path.
 - With `solid-file-router/client` types, `route` is `MdxRouteConfig`,
-  `frontmatter` is `Record<string, unknown>`, and the default export accepts
-  `MDXContentProps` (`components?: MDXComponents`).
+  `frontmatter` is `Record<string, unknown>`, `headings` is
+  `ReadonlyArray<MdxHeading>` (`[]` when `mdx.headings` is disabled), and the
+  default export accepts `MDXContentProps` (`components?: MDXComponents`).
 
 ## Component Overrides
 
@@ -92,44 +93,61 @@ export function useMDXComponents(components: MDXComponents = {}): MDXComponents 
   `mdx-components.{tsx,ts,jsx,js}`.
 - Custom path or package specifier: `fileRouter({ mdx: { components: 'src/custom-mdx.tsx' } })`.
 - When absent, MDX uses `props.components` only.
+- **Layout `wrapper` convention**: register `wrapper` in `useMDXComponents()`
+  typed with `MdxWrapperProps<TFrontmatter>` (exported from
+  `solid-file-router/mdx` and `solid-file-router/plugin`). Unless
+  `mdx.wrapper: false` or `extendLoad` returns `mdxContent`, compiled modules
+  automatically pass `frontmatter`, `headings`, `routePath`, `path`, and any
+  `wrapperProps` / `wrapperExprProps` through `MDXContent` to `wrapper` (in both
+  `jsx: false` and `jsx: true` modes, without double-wrapping). Caller runtime
+  props override injected props.
 
 ## `MdxOptions`
 
 `mdx` accepts `true` or an options object (extending Satteri's
 `MdxCompileOptions` except `jsx`):
 
-| Option        | Type                                                                                       | Notes                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `components`  | `string`                                                                                   | Custom `useMDXComponents()` module path/specifier                                     |
-| `jsx`         | `boolean \| { overrides?: string[] }`                                                      | Emit native JSX for `@solidjs/vite-plugin`; `overrides` keeps listed tags overridable |
-| `headings`    | `boolean \| { minDepth?, maxDepth?, slugify?, injectIds? }`                                | Extracts `document.headings` (`{ depth, text, slug }[]`) and injects heading `id`s    |
-| `extendRoute` | `(doc: MdxRouteInput, ctx: MdxLoadContext<TData>) => Partial<MdxRouteConfig> \| undefined` | Fast-path route config hook (no full MDX compile); prefer this for route metadata     |
-| `extendLoad`  | `(doc: MdxRouteDocument, ctx: MdxLoadContext<TData>) => MdxLoadExtension \| undefined`     | Full-compile hook returning `{ imports?, mdxContent?, routeConfig? }`                 |
+| Option        | Type                                                                                       | Notes                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `components`  | `string`                                                                                   | Custom `useMDXComponents()` module path/specifier                                                       |
+| `jsx`         | `boolean \| { overrides?: string[] }`                                                      | Emit native JSX for `@solidjs/vite-plugin`; `overrides` keeps listed tags overridable                   |
+| `headings`    | `boolean \| { minDepth?, maxDepth?, slugify?, injectIds? }`                                | Extracts `document.headings` (`{ depth, text, slug }[]`), exports `headings`, and injects heading `id`s |
+| `wrapper`     | `boolean` (default `true`)                                                                 | Auto-inject `frontmatter`/`headings`/`routePath`/`path` and `wrapperProps` into `MDXContent`            |
+| `extendRoute` | `(doc: MdxRouteInput, ctx: MdxLoadContext<TData>) => Partial<MdxRouteConfig> \| undefined` | Fast-path route config hook (no full MDX compile); its result is inherited by `extendLoad`              |
+| `extendLoad`  | `(doc: MdxRouteDocument, ctx: MdxLoadContext<TData>) => MdxLoadExtension \| undefined`     | Full-compile hook returning `{ imports?, routeConfig?, wrapperProps?, wrapperExprProps?, mdxContent? }` |
 
 ### `extendRoute` vs `extendLoad`
 
-Prefer `extendRoute` when you only need to derive route metadata/info from
-frontmatter or headings — it avoids compiling the full MDX body just to build
-the route manifest.
+Prefer `extendRoute` when deriving route metadata/info from frontmatter or
+headings — it avoids compiling the full MDX body to build the route manifest.
+During full module compilation, `extendRoute` runs first and its merged
+`routeConfig` is passed to `extendLoad` as `document.routeConfig` (which
+`extendLoad` can extend or override without recomputing it).
 
-Use `extendLoad` when wrapping the rendered MDX component:
+Use `extendLoad` with `wrapperProps` / `wrapperExprProps` to pass extra static
+or imported data to your `mdx-components` `wrapper` without needing JSX syntax:
 
 ```ts
 fileRouter({
   mdx: {
-    extendLoad: ({ frontmatter }) => ({
-      routeConfig: {
-        metadata: {
-          title: typeof frontmatter.title === 'string' ? frontmatter.title : undefined,
-        },
+    headings: true,
+    extendRoute: ({ frontmatter }) => ({
+      metadata: {
+        title: typeof frontmatter.title === 'string' ? frontmatter.title : undefined,
       },
-      // Raw JSX expression with `props`, `components`, `MDXContent` in scope.
-      // Requires .md/.mdx in solid({ extensions }).
-      mdxContent: '<article><MDXContent components={components} /></article>',
+    }),
+    extendLoad: (_doc, { sourcePath }) => ({
+      imports: ["import apiDoc from 'virtual:api-doc/button'"],
+      wrapperProps: { sourcePath }, // serialized like frontmatter/route
+      wrapperExprProps: { apiDoc: 'apiDoc' }, // raw JS expression from imports
     }),
   },
 })
 ```
+
+For full control over the rendered JSX tree, return `mdxContent` (takes
+precedence over `wrapperProps` / automatic wrapping and requires `.md`/`.mdx` in
+`solid({ extensions })`).
 
 ### Headings
 
