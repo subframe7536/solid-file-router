@@ -30,9 +30,11 @@ export type {
   MdxLoadContext,
   MdxLoadExtension,
   MdxOptions,
+  MdxRouteConfig,
   MdxRouteDocument,
   MdxRouteInput,
 } from './mdx/router'
+export type { MdxWrapperProps } from './mdx/runtime'
 export type { RouteMetadata, RouteMetaTag, RouteMetadataLink } from './route'
 export type { PrerenderRoutesSource, SsgOptions }
 

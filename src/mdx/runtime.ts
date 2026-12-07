@@ -1,22 +1,37 @@
 import type { JSX } from '@solidjs/web'
 import { dynamic } from '@solidjs/web'
 import { createComponent } from 'solid-js'
-import type { Component, ParentProps } from 'solid-js'
+import type { Component } from 'solid-js'
+
+import type { MdxHeading } from './router'
 
 /** A component that can override an MDX element or component. */
 export type MDXComponent<Props = Record<string, unknown>> = (props: Props) => JSX.Element
-/** Component overrides supplied by an `mdx-components` module or `props.components`. */
-export type MDXComponents = {
-  [Name in keyof JSX.IntrinsicElements]?: MDXComponent<JSX.IntrinsicElements[Name]>
-} & {
-  [name: string]: MDXComponent<never> | undefined
-  wrapper?: MDXComponent<ParentProps>
-}
 
 /** Props accepted by a compiled MDX/Markdown default export. */
 export interface MDXContentProps {
   /** Per-render component overrides, merged over the `mdx-components` module. */
   components?: MDXComponents
+}
+
+/** Props passed to `MDXComponents['wrapper']` (MDX layout component). */
+export interface MdxWrapperProps<
+  TFrontmatter extends Record<string, unknown> = Record<string, unknown>,
+> extends MDXContentProps {
+  frontmatter: TFrontmatter
+  headings: ReadonlyArray<MdxHeading>
+  routePath?: string
+  path?: string
+  children?: JSX.Element
+}
+
+/** Component overrides supplied by an `mdx-components` module or `props.components`. */
+export type MDXComponents = {
+  [Name in keyof JSX.IntrinsicElements]?: MDXComponent<JSX.IntrinsicElements[Name]>
+} & {
+  [name: string]: MDXComponent<never> | undefined
+  // oxlint-disable-next-line typescript/no-explicit-any -- contravariant wrapper props allow typed frontmatter
+  wrapper?: MDXComponent<MdxWrapperProps<any>>
 }
 
 const tagComponents = new Map<string, Component<Record<string, unknown>>>()

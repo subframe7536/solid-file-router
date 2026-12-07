@@ -10,7 +10,7 @@ HTTP API routes.
 | -------------------------- | -------------------------------------------------------------- |
 | `solid-file-router`        | Runtime: `createFileRouter`, route helpers, route-data readers |
 | `solid-file-router/plugin` | Vite preset `fileRouter()`, file-system routers, option types  |
-| `solid-file-router/mdx`    | MDX jsx-runtime and component types                            |
+| `solid-file-router/mdx`    | MDX jsx-runtime and component/wrapper/heading types            |
 | `solid-file-router/api`    | HTTP handler matching/dispatch over the route manifest         |
 | `solid-file-router/client` | Ambient types for `virtual:routes`, `*.md`, `*.mdx`            |
 
